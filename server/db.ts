@@ -22,6 +22,12 @@ import {
   VoteV2,
   tripCollaborators,
   InsertTripCollaborator,
+  expenses,
+  Expense,
+  InsertExpense,
+  packingItems,
+  PackingItem,
+  InsertPackingItem,
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 
@@ -292,6 +298,29 @@ export async function deleteAttractionV2(id: number): Promise<void> {
 
 // ─── Itinerary Days V2 ───────────────────────────────────────────────────────
 
+export async function createItineraryDays(rows: (typeof itineraryDaysV2.$inferInsert)[]): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (rows.length === 0) return;
+  await db.insert(itineraryDaysV2).values(rows);
+}
+
+export async function getScheduleByTrip(tripId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: attractionDaysV2.id,
+      attractionId: attractionDaysV2.attractionId,
+      dayId: attractionDaysV2.dayId,
+      time: attractionDaysV2.time,
+    })
+    .from(attractionDaysV2)
+    .innerJoin(itineraryDaysV2, eq(attractionDaysV2.dayId, itineraryDaysV2.id))
+    .where(eq(itineraryDaysV2.tripId, tripId))
+    .orderBy(asc(attractionDaysV2.id));
+}
+
 export async function getDaysByTrip(tripId: number): Promise<ItineraryDayV2[]> {
   const db = await getDb();
   if (!db) return [];
@@ -411,6 +440,80 @@ export async function getUserTripsAsCollaborator(userId: number) {
   if (collaborations.length === 0) return [];
   const tripIds = collaborations.map((c) => c.tripId);
   return db.select().from(trips).where(inArray(trips.id, tripIds));
+}
+
+// ─── Expenses ────────────────────────────────────────────────────────────────
+
+export async function getExpensesByTrip(tripId: number): Promise<Expense[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(expenses).where(eq(expenses.tripId, tripId)).orderBy(desc(expenses.createdAt), desc(expenses.id));
+}
+
+export async function getExpenseById(id: number): Promise<Expense | undefined> {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
+  return result[0];
+}
+
+export async function createExpense(data: InsertExpense): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const [result] = await db.insert(expenses).values(data);
+  return result.insertId as number;
+}
+
+export async function updateExpense(id: number, data: Partial<InsertExpense>): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(expenses).set(data).where(eq(expenses.id, id));
+}
+
+export async function deleteExpense(id: number): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(expenses).where(eq(expenses.id, id));
+}
+
+// ─── Packing items ───────────────────────────────────────────────────────────
+
+export async function getPackingItemsByTrip(tripId: number): Promise<PackingItem[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(packingItems).where(eq(packingItems.tripId, tripId)).orderBy(asc(packingItems.id));
+}
+
+export async function getPackingItemById(id: number): Promise<PackingItem | undefined> {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(packingItems).where(eq(packingItems.id, id)).limit(1);
+  return result[0];
+}
+
+export async function createPackingItems(rows: InsertPackingItem[]): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (rows.length === 0) return;
+  await db.insert(packingItems).values(rows);
+}
+
+export async function updatePackingItem(id: number, data: Partial<InsertPackingItem>): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(packingItems).set(data).where(eq(packingItems.id, id));
+}
+
+export async function deletePackingItem(id: number): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(packingItems).where(eq(packingItems.id, id));
+}
+
+export async function setAllPackingItemsPacked(tripId: number, isPacked: boolean): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(packingItems).set({ isPacked }).where(eq(packingItems.tripId, tripId));
 }
 
 export async function getCollaboratorRole(tripId: number, userId: number): Promise<string | null> {

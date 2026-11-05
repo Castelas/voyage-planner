@@ -2,6 +2,8 @@ import "dotenv/config";
 import express from "express";
 import { createServer } from "http";
 import net from "net";
+import path from "path";
+import { migrate } from "drizzle-orm/mysql2/migrator";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { appRouter } from "../routers";
@@ -31,7 +33,21 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
   throw new Error(`No available port found starting from ${startPort}`);
 }
 
+// Hosts like Railway start from an empty database and never run drizzle-kit,
+// so pending migrations are applied on every boot.
+async function runMigrations() {
+  const database = await db.getDb();
+  if (!database) return;
+  try {
+    await migrate(database, { migrationsFolder: path.resolve(process.cwd(), "drizzle") });
+    console.log("[Database] Migrations are up to date");
+  } catch (error) {
+    console.error("[Database] Failed to apply migrations:", error);
+  }
+}
+
 async function startServer() {
+  await runMigrations();
   const app = express();
   const server = createServer(app);
   // Configure body parser with larger size limit for file uploads
@@ -52,12 +68,17 @@ async function startServer() {
       res.status(401).json({ error: "Invalid password" });
       return;
     }
-    const openId = "admin";
-    await db.upsertUser({ openId, name: "Admin", lastSignedIn: new Date() });
-    const sessionToken = await sdk.createSessionToken(openId, { name: "Admin", expiresInMs: ONE_YEAR_MS });
-    const cookieOptions = getSessionCookieOptions(req);
-    res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
-    res.json({ success: true });
+    try {
+      const openId = "admin";
+      await db.upsertUser({ openId, name: "Admin", lastSignedIn: new Date() });
+      const sessionToken = await sdk.createSessionToken(openId, { name: "Admin", expiresInMs: ONE_YEAR_MS });
+      const cookieOptions = getSessionCookieOptions(req);
+      res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+      res.json({ success: true });
+    } catch (error) {
+      console.error("[Auth] Simple login failed:", error);
+      res.status(500).json({ error: "Login failed" });
+    }
   });
   // tRPC API
   app.use(

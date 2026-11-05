@@ -8,24 +8,96 @@ type Attraction = RouterOutputs["attractions"]["listByTrip"][number];
 interface SiciliaMapProps {
   attractions: Attraction[];
   selectedAttractionId?: number | null;
+  /** Stops of the selected day, in visiting order. */
   selectedDayAttractions?: Attraction[];
+  /** Hotel of the selected day: stays highlighted while other pins are dimmed. */
+  selectedDayAccommodationId?: number | null;
   directionsPolyline?: string | null;
   onAttractionClick?: (attraction: Attraction) => void;
   className?: string;
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  confirmed: "#10b981", // emerald green
-  idea: "#f59e0b",      // amber
-};
+export const MARKER_COLORS = {
+  idea: "#f59e0b",
+  confirmed: "#10b981",
+  accommodation: "#3b82f6",
+  selected: "#7c3aed",
+} as const;
 
-const ACCOMMODATION_COLOR = "#3b82f6"; // blue
-const SELECTED_COLOR = "#7c3aed"; // violet
+const DEFAULT_CENTER = { lat: 37.6, lng: 14.0 };
+
+function escapeHtml(value: string) {
+  return value.replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!
+  );
+}
+
+function markerColor(attraction: Attraction, isSelected: boolean) {
+  if (isSelected) return MARKER_COLORS.selected;
+  if (attraction.type === "accommodation") return MARKER_COLORS.accommodation;
+  return attraction.status === "confirmed" ? MARKER_COLORS.confirmed : MARKER_COLORS.idea;
+}
+
+function markerGlyph(attraction: Attraction, stopNumber?: number) {
+  if (stopNumber) return String(stopNumber);
+  if (attraction.type === "accommodation") return "H";
+  return attraction.status === "confirmed" ? "✓" : "★";
+}
+
+function createMarkerContent(
+  attraction: Attraction,
+  { isSelected, stopNumber, dimmed }: { isSelected: boolean; stopNumber?: number; dimmed: boolean }
+) {
+  const color = markerColor(attraction, isSelected);
+  const scale = isSelected ? 1.25 : stopNumber ? 1.1 : 1;
+  const div = document.createElement("div");
+  div.innerHTML = `
+    <div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;
+      transform:scale(${scale});transform-origin:bottom center;transition:transform .2s,opacity .2s;
+      opacity:${dimmed ? 0.4 : 1};">
+      <div style="width:34px;height:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);
+        background:${color};border:2.5px solid #fff;box-shadow:0 6px 14px -4px rgba(46,16,101,.45);
+        display:flex;align-items:center;justify-content:center;">
+        <div style="transform:rotate(45deg);color:#fff;font:700 14px 'Plus Jakarta Sans',Inter,sans-serif;">
+          ${markerGlyph(attraction, stopNumber)}
+        </div>
+      </div>
+    </div>`;
+  return div;
+}
+
+function infoWindowHtml(attraction: Attraction) {
+  const status =
+    attraction.type === "accommodation"
+      ? { label: "Alojamento", color: MARKER_COLORS.accommodation }
+      : attraction.status === "confirmed"
+        ? { label: "Confirmada", color: MARKER_COLORS.confirmed }
+        : { label: "Ideia", color: MARKER_COLORS.idea };
+  const description = attraction.description
+    ? escapeHtml(
+        attraction.description.length > 110
+          ? `${attraction.description.slice(0, 110)}…`
+          : attraction.description
+      )
+    : "";
+  return `
+    <div style="font-family:Inter,sans-serif;padding:4px 2px;max-width:230px;color:#2e1065;">
+      <div style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#6b6380;margin-bottom:4px;">
+        <span style="width:8px;height:8px;border-radius:999px;background:${status.color}"></span>${status.label}
+      </div>
+      <div style="font:700 15px 'Plus Jakarta Sans',Inter,sans-serif;margin-bottom:4px;">${escapeHtml(attraction.name)}</div>
+      ${attraction.address ? `<div style="font-size:12px;color:#6b6380;margin-bottom:4px;">${escapeHtml(attraction.address)}</div>` : ""}
+      ${attraction.rating ? `<div style="font-size:12px;color:#b45309;font-weight:600;">★ ${attraction.rating.toFixed(1)}</div>` : ""}
+      ${description ? `<div style="font-size:12px;color:#3f3a4f;margin-top:6px;">${description}</div>` : ""}
+    </div>`;
+}
 
 export function SiciliaMap({
   attractions,
   selectedAttractionId,
   selectedDayAttractions,
+  selectedDayAccommodationId,
   directionsPolyline,
   onAttractionClick,
   className,
@@ -34,59 +106,33 @@ export function SiciliaMap({
   const markersRef = useRef<Map<number, google.maps.marker.AdvancedMarkerElement>>(new Map());
   const infoWindowRef = useRef<google.maps.InfoWindow | null>(null);
   const polylineRef = useRef<google.maps.Polyline | null>(null);
-  const directionsRendererRef = useRef<google.maps.DirectionsRenderer | null>(null);
+  const hasFittedRef = useRef(false);
+  const latestRef = useRef({ attractions, onAttractionClick });
+  latestRef.current = { attractions, onAttractionClick };
 
-  // Sicily center
-  const SICILY_CENTER = { lat: 37.6, lng: 14.0 };
-
-  const createMarkerContent = useCallback((attraction: Attraction, isSelected: boolean) => {
-    const statusKey = (attraction.status as keyof typeof STATUS_COLORS) || "idea";
-    const isAccommodation = attraction.type === "accommodation";
-    const color = isSelected
-      ? SELECTED_COLOR
-      : isAccommodation
-        ? ACCOMMODATION_COLOR
-        : STATUS_COLORS[statusKey];
-    const div = document.createElement("div");
-    div.innerHTML = `
-      <div style="
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        cursor: pointer;
-        transform: ${isSelected ? "scale(1.3)" : "scale(1)"};
-        transition: transform 0.2s;
-      ">
-        <div style="
-          width: 32px;
-          height: 32px;
-          border-radius: 50% 50% 50% 0;
-          transform: rotate(-45deg);
-          background: ${color};
-          border: 2px solid white;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        ">
-          <div style="
-            transform: rotate(45deg);
-            color: white;
-            font-size: 14px;
-            font-weight: bold;
-          ">${isAccommodation ? "H" : attraction.status === "confirmed" ? "✓" : "★"}</div>
-        </div>
-      </div>
-    `;
-    return div;
+  const fitTo = useCallback((points: Attraction[]) => {
+    const map = mapRef.current;
+    if (!map || !window.google) return;
+    const withCoords = points.filter((a) => a.lat != null && a.lng != null);
+    if (withCoords.length === 0) return;
+    if (withCoords.length === 1) {
+      map.setCenter({ lat: withCoords[0].lat!, lng: withCoords[0].lng! });
+      map.setZoom(13);
+      return;
+    }
+    const bounds = new window.google.maps.LatLngBounds();
+    withCoords.forEach((a) => bounds.extend({ lat: a.lat!, lng: a.lng! }));
+    map.fitBounds(bounds, 70);
   }, []);
 
   const updateMarkers = useCallback(() => {
-    if (!mapRef.current || !window.google) return;
+    const map = mapRef.current;
+    if (!map || !window.google) return;
 
+    const stopNumbers = new Map((selectedDayAttractions ?? []).map((a, i) => [a.id, i + 1]));
+    const hasDayFocus = stopNumbers.size > 0;
     const currentIds = new Set(attractions.map((a) => a.id));
 
-    // Remove markers for deleted attractions
     markersRef.current.forEach((marker, id) => {
       if (!currentIds.has(id)) {
         marker.map = null;
@@ -94,130 +140,113 @@ export function SiciliaMap({
       }
     });
 
-    // Add/update markers
     attractions.forEach((attraction) => {
-      if (!attraction.lat || !attraction.lng) return;
+      if (attraction.lat == null || attraction.lng == null) return;
       const isSelected = attraction.id === selectedAttractionId;
+      const stopNumber = stopNumbers.get(attraction.id);
+      const isDayHotel = attraction.id === selectedDayAccommodationId;
+      const content = createMarkerContent(attraction, {
+        isSelected,
+        stopNumber,
+        dimmed: hasDayFocus && !stopNumber && !isSelected && !isDayHotel,
+      });
+      const position = { lat: attraction.lat, lng: attraction.lng };
       const existing = markersRef.current.get(attraction.id);
 
       if (existing) {
-        existing.content = createMarkerContent(attraction, isSelected);
-        existing.position = { lat: attraction.lat, lng: attraction.lng };
-      } else {
-        const marker = new window.google.maps.marker.AdvancedMarkerElement({
-          map: mapRef.current,
-          position: { lat: attraction.lat, lng: attraction.lng },
-          title: attraction.name,
-          content: createMarkerContent(attraction, isSelected),
-        });
-
-        marker.addListener("click", () => {
-          onAttractionClick?.(attraction);
-
-          // Show InfoWindow
-          if (!infoWindowRef.current) {
-            infoWindowRef.current = new window.google.maps.InfoWindow();
-          }
-          const content = `
-            <div style="font-family: Inter, sans-serif; padding: 8px; max-width: 200px;">
-              ${attraction.photoUrl ? `<img src="${attraction.photoUrl}" style="width:100%;height:80px;object-fit:cover;border-radius:6px;margin-bottom:8px;" onerror="this.style.display='none'" />` : ""}
-              <div style="font-weight:600;font-size:14px;margin-bottom:4px;">${attraction.name}</div>
-              ${attraction.address ? `<div style="font-size:11px;color:#666;margin-bottom:4px;">📍 ${attraction.address}</div>` : ""}
-              ${attraction.rating ? `<div style="font-size:11px;color:#f59e0b;">⭐ ${attraction.rating.toFixed(1)}</div>` : ""}
-              ${attraction.description ? `<div style="font-size:12px;color:#444;margin-top:6px;">${attraction.description.slice(0, 100)}${attraction.description.length > 100 ? "..." : ""}</div>` : ""}
-            </div>
-          `;
-          infoWindowRef.current.setContent(content);
-          infoWindowRef.current.open(mapRef.current, marker);
-        });
-
-        markersRef.current.set(attraction.id, marker);
+        existing.content = content;
+        existing.position = position;
+        existing.zIndex = isSelected || stopNumber ? 10 : 1;
+        return;
       }
-    });
-  }, [attractions, selectedAttractionId, createMarkerContent, onAttractionClick]);
 
-  // Draw directions polyline
-  const drawDirections = useCallback(() => {
-    if (!mapRef.current || !window.google) return;
-
-    // Clear existing
-    if (directionsRendererRef.current) {
-      directionsRendererRef.current.setMap(null);
-      directionsRendererRef.current = null;
-    }
-    if (polylineRef.current) {
-      polylineRef.current.setMap(null);
-      polylineRef.current = null;
-    }
-
-    if (!directionsPolyline || !selectedDayAttractions || selectedDayAttractions.length < 2) return;
-
-    // Decode and draw polyline
-    const path = window.google.maps.geometry?.encoding?.decodePath(directionsPolyline);
-    if (path) {
-      polylineRef.current = new window.google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: "#3b82f6",
-        strokeOpacity: 0.8,
-        strokeWeight: 4,
-        map: mapRef.current,
+      const marker = new window.google.maps.marker.AdvancedMarkerElement({
+        map,
+        position,
+        title: attraction.name,
+        content,
+        zIndex: isSelected || stopNumber ? 10 : 1,
       });
+      marker.addListener("click", () => {
+        const latest = latestRef.current.attractions.find((a) => a.id === attraction.id);
+        if (!latest) return;
+        latestRef.current.onAttractionClick?.(latest);
+        if (!infoWindowRef.current) {
+          infoWindowRef.current = new window.google!.maps.InfoWindow();
+        }
+        infoWindowRef.current.setContent(infoWindowHtml(latest));
+        infoWindowRef.current.open({ map: mapRef.current, anchor: marker });
+      });
+      markersRef.current.set(attraction.id, marker);
+    });
+
+    if (!hasFittedRef.current && attractions.some((a) => a.lat != null)) {
+      hasFittedRef.current = true;
+      fitTo(attractions);
     }
+  }, [attractions, selectedAttractionId, selectedDayAttractions, selectedDayAccommodationId, fitTo]);
+
+  const drawRoute = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || !window.google) return;
+    polylineRef.current?.setMap(null);
+    polylineRef.current = null;
+    if (!directionsPolyline || !selectedDayAttractions || selectedDayAttractions.length < 2) return;
+    const path = window.google.maps.geometry?.encoding?.decodePath(directionsPolyline);
+    if (!path) return;
+    polylineRef.current = new window.google.maps.Polyline({
+      path,
+      geodesic: true,
+      strokeColor: MARKER_COLORS.selected,
+      strokeOpacity: 0.85,
+      strokeWeight: 5,
+      map,
+    });
   }, [directionsPolyline, selectedDayAttractions]);
 
-  // Fit map to day attractions
-  const fitToDayAttractions = useCallback(() => {
-    if (!mapRef.current || !window.google) return;
-    if (!selectedDayAttractions || selectedDayAttractions.length === 0) return;
-
-    const withCoords = selectedDayAttractions.filter((a) => a.lat && a.lng);
-    if (withCoords.length === 0) return;
-
-    if (withCoords.length === 1) {
-      mapRef.current.setCenter({ lat: withCoords[0].lat!, lng: withCoords[0].lng! });
-      mapRef.current.setZoom(14);
-      return;
-    }
-
-    const bounds = new window.google.maps.LatLngBounds();
-    withCoords.forEach((a) => bounds.extend({ lat: a.lat!, lng: a.lng! }));
-    mapRef.current.fitBounds(bounds, 60);
-  }, [selectedDayAttractions]);
-
-  const handleMapReady = useCallback((map: google.maps.Map) => {
-    mapRef.current = map;
-    updateMarkers();
-  }, [updateMarkers]);
+  const handleMapReady = useCallback(
+    (map: google.maps.Map) => {
+      mapRef.current = map;
+      updateMarkers();
+      drawRoute();
+    },
+    [updateMarkers, drawRoute]
+  );
 
   useEffect(() => {
     updateMarkers();
   }, [updateMarkers]);
 
   useEffect(() => {
-    drawDirections();
-  }, [drawDirections]);
+    drawRoute();
+  }, [drawRoute]);
 
   useEffect(() => {
-    if (selectedDayAttractions && selectedDayAttractions.length > 0) {
-      fitToDayAttractions();
-    }
-  }, [selectedDayAttractions, fitToDayAttractions]);
+    if (selectedDayAttractions && selectedDayAttractions.length > 0) fitTo(selectedDayAttractions);
+  }, [selectedDayAttractions, fitTo]);
 
-  // Pan to selected attraction
   useEffect(() => {
     if (!mapRef.current || !selectedAttractionId) return;
     const attr = attractions.find((a) => a.id === selectedAttractionId);
-    if (attr?.lat && attr?.lng) {
+    if (attr?.lat != null && attr?.lng != null) {
       mapRef.current.panTo({ lat: attr.lat, lng: attr.lng });
     }
   }, [selectedAttractionId, attractions]);
 
+  useEffect(() => {
+    const markers = markersRef.current;
+    return () => {
+      markers.forEach((marker) => (marker.map = null));
+      markers.clear();
+      polylineRef.current?.setMap(null);
+    };
+  }, []);
+
   return (
     <MapView
       className={className}
-      initialCenter={SICILY_CENTER}
-      initialZoom={9}
+      initialCenter={DEFAULT_CENTER}
+      initialZoom={8}
       onMapReady={handleMapReady}
     />
   );

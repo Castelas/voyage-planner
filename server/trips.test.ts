@@ -1,8 +1,21 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeAll } from "vitest";
 import { appRouter } from "./routers";
+import { getDb } from "./db";
+import { users } from "../drizzle/schema";
 import type { TrpcContext } from "./_core/context";
 
 type AuthenticatedUser = NonNullable<TrpcContext["user"]>;
+
+beforeAll(async () => {
+  const db = await getDb();
+  if (!db) throw new Error("DATABASE_URL is required to run these tests");
+  for (const id of [1, 2]) {
+    await db
+      .insert(users)
+      .values({ id, openId: `test-user-${id}`, name: `Test User ${id}` })
+      .onDuplicateKeyUpdate({ set: { lastSignedIn: new Date() } });
+  }
+});
 
 function createAuthContext(userId: number = 1): { ctx: TrpcContext } {
   const user: AuthenticatedUser = {
@@ -100,6 +113,33 @@ describe("trips router", () => {
     });
 
     expect(updated?.name).toBe("Updated Name");
+  });
+
+  it("creates the requested number of dated days and stores the destination", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+
+    const created = await caller.trips.create({
+      name: "Lisboa",
+      location: "Lisboa, Portugal",
+      startDate: "2026-12-30",
+      numDays: 4,
+      travelers: 3,
+    });
+    if (!created?.id) throw new Error("Trip creation failed");
+
+    expect(created.location).toBe("Lisboa, Portugal");
+    expect(created.numDays).toBe(4);
+    expect(created.travelers).toBe(3);
+    expect(created.endDate).toBe("2027-01-02");
+
+    const days = await caller.itinerary.getDays({ tripId: created.id });
+    expect(days.map((d) => d.date)).toEqual([
+      "2026-12-30",
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02",
+    ]);
   });
 
   it("deletes a trip", async () => {

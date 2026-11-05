@@ -39,10 +39,12 @@ export function getSessionCookieOptions(
   //       ? hostname
   //       : undefined;
 
+  const secure = isSecureRequest(req);
   return {
     httpOnly: true,
     path: "/",
-    sameSite: "none",
-    secure: isSecureRequest(req),
+    // Browsers drop SameSite=None cookies that are not Secure (plain-http hosts).
+    sameSite: secure ? "none" : "lax",
+    secure,
   };
 }

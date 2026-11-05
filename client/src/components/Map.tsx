@@ -76,7 +76,8 @@
 
 /// <reference types="@types/google.maps" />
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { MapPinned } from "lucide-react";
 import { usePersistFn } from "@/hooks/usePersistFn";
 import { cn } from "@/lib/utils";
 
@@ -86,27 +87,41 @@ declare global {
   }
 }
 
-const API_KEY = import.meta.env.VITE_FRONTEND_FORGE_API_KEY;
+const GOOGLE_MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+const FORGE_KEY = import.meta.env.VITE_FRONTEND_FORGE_API_KEY;
 const FORGE_BASE_URL =
   import.meta.env.VITE_FRONTEND_FORGE_API_URL ||
   "https://forge.butterfly-effect.dev";
-const MAPS_PROXY_URL = `${FORGE_BASE_URL}/v1/maps/proxy`;
+const LIBRARIES = "marker,places,geocoding,geometry";
 
-function loadMapScript() {
-  return new Promise(resolve => {
+let scriptPromise: Promise<void> | null = null;
+
+function loadMapScript(): Promise<void> {
+  if (window.google?.maps) return Promise.resolve();
+  if (scriptPromise) return scriptPromise;
+  if (!GOOGLE_MAPS_KEY && !FORGE_KEY) {
+    return Promise.reject(new Error("No Google Maps key configured (VITE_GOOGLE_MAPS_API_KEY)"));
+  }
+  scriptPromise = new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = `${MAPS_PROXY_URL}/maps/api/js?key=${API_KEY}&v=weekly&libraries=marker,places,geocoding,geometry`;
     script.async = true;
-    script.crossOrigin = "anonymous";
+    if (GOOGLE_MAPS_KEY) {
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_KEY}&v=weekly&libraries=${LIBRARIES}`;
+    } else {
+      script.src = `${FORGE_BASE_URL}/v1/maps/proxy/maps/api/js?key=${FORGE_KEY}&v=weekly&libraries=${LIBRARIES}`;
+      script.crossOrigin = "anonymous";
+    }
     script.onload = () => {
-      resolve(null);
-      script.remove(); // Clean up immediately
+      resolve();
+      script.remove();
     };
     script.onerror = () => {
-      console.error("Failed to load Google Maps script");
+      scriptPromise = null;
+      reject(new Error("Failed to load Google Maps script"));
     };
     document.head.appendChild(script);
   });
+  return scriptPromise;
 }
 
 interface MapViewProps {
@@ -124,20 +139,25 @@ export function MapView({
 }: MapViewProps) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<google.maps.Map | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const init = usePersistFn(async () => {
-    await loadMapScript();
-    if (!mapContainer.current) {
-      console.error("Map container not found");
+    try {
+      await loadMapScript();
+    } catch (error) {
+      console.error(error);
+      setFailed(true);
       return;
     }
+    if (!mapContainer.current || !window.google) return;
     map.current = new window.google.maps.Map(mapContainer.current, {
       zoom: initialZoom,
       center: initialCenter,
-      mapTypeControl: true,
-      fullscreenControl: true,
+      mapTypeControl: false,
+      fullscreenControl: false,
       zoomControl: true,
-      streetViewControl: true,
+      streetViewControl: false,
+      clickableIcons: false,
       mapId: "DEMO_MAP_ID",
     });
     if (onMapReady) {
@@ -150,6 +170,22 @@ export function MapView({
   }, [init]);
 
   return (
-    <div ref={mapContainer} className={cn("w-full h-[500px]", className)} />
+    <div className={cn("relative w-full h-[500px] bg-secondary", className)}>
+      <div ref={mapContainer} className="absolute inset-0" />
+      {failed && (
+        <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-violet-50 via-background to-fuchsia-50 p-6">
+          <div className="max-w-xs text-center">
+            <div className="mx-auto mb-4 grid size-16 place-items-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-lg shadow-violet-500/25">
+              <MapPinned className="size-8" />
+            </div>
+            <h3 className="text-lg font-bold">Mapa indisponível</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Não foi possível carregar o Google Maps. Seu roteiro, orçamento e mala continuam funcionando
+              normalmente.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

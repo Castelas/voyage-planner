@@ -1,4 +1,6 @@
 import {
+  boolean,
+  decimal,
   int,
   mysqlEnum,
   mysqlTable,
@@ -100,6 +102,9 @@ export const trips = mysqlTable("trips", {
   location: varchar("location", { length: 255 }), // Local da viagem (para o mapa)
   locationLat: float("locationLat"), // Latitude do local
   locationLng: float("locationLng"), // Longitude do local
+  budget: decimal("budget", { precision: 12, scale: 2, mode: "number" }),
+  currency: varchar("currency", { length: 3 }).default("EUR").notNull(),
+  travelers: int("travelers").default(1).notNull(),
   ownerId: int("ownerId")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
@@ -203,3 +208,37 @@ export const tripCollaborators = mysqlTable("trip_collaborators", {
 
 export type TripCollaborator = typeof tripCollaborators.$inferSelect;
 export type InsertTripCollaborator = typeof tripCollaborators.$inferInsert;
+
+// Despesas do orçamento (categoria validada na API para evitar migrations ao mudar a lista)
+export const expenses = mysqlTable("expenses", {
+  id: int("id").autoincrement().primaryKey(),
+  tripId: int("tripId")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 255 }).notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2, mode: "number" }).notNull(),
+  category: varchar("category", { length: 32 }).default("other").notNull(),
+  isPaid: boolean("isPaid").default(false).notNull(),
+  createdBy: int("createdBy").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type Expense = typeof expenses.$inferSelect;
+export type InsertExpense = typeof expenses.$inferInsert;
+
+// Itens da mala
+export const packingItems = mysqlTable("packing_items", {
+  id: int("id").autoincrement().primaryKey(),
+  tripId: int("tripId")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 255 }).notNull(),
+  category: varchar("category", { length: 32 }).default("other").notNull(),
+  quantity: int("quantity").default(1).notNull(),
+  isPacked: boolean("isPacked").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type PackingItem = typeof packingItems.$inferSelect;
+export type InsertPackingItem = typeof packingItems.$inferInsert;

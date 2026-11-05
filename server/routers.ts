@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { COOKIE_NAME } from "@shared/const";
+import { TRPCError } from "@trpc/server";
+import {
+  COOKIE_NAME,
+  CURRENCIES,
+  EXPENSE_CATEGORIES,
+  PACKING_CATEGORIES,
+} from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
@@ -14,6 +20,8 @@ import {
   updateAttractionV2,
   deleteAttractionV2,
   getDaysByTrip,
+  createItineraryDays,
+  getScheduleByTrip,
   updateItineraryDay,
   getDayWithAttractionsV2,
   addAttractionToDayV2,
@@ -21,14 +29,37 @@ import {
   reorderAttractionInDayV2,
   toggleVoteV2,
   getUserVotesV2,
-  addCollaborator,
   removeCollaborator,
   getCollaboratorsByTrip,
-  getUserTripsAsCollaborator,
-  getCollaboratorRole,
-  getDb,
+  getExpensesByTrip,
+  getExpenseById,
+  createExpense,
+  updateExpense,
+  deleteExpense,
+  getPackingItemsByTrip,
+  getPackingItemById,
+  createPackingItems,
+  updatePackingItem,
+  deletePackingItem,
+  setAllPackingItemsPacked,
 } from "./db";
 import { makeRequest } from "./_core/map";
+
+async function requireOwnTrip(tripId: number, userId: number) {
+  const trip = await getTripById(tripId);
+  if (!trip || trip.ownerId !== userId) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+  }
+  return trip;
+}
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+function addDaysToIsoDate(date: string, days: number) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 // ─── Trips Router ─────────────────────────────────────────────────────────────
 
@@ -40,29 +71,36 @@ const tripsRouter = router({
   create: protectedProcedure
     .input(
       z.object({
-        name: z.string().min(1),
-        description: z.string().optional(),
-        startDate: z.string().optional(),
-        endDate: z.string().optional(),
+        name: z.string().trim().min(1).max(255),
+        description: z.string().max(2000).optional(),
+        startDate: isoDate.optional(),
+        numDays: z.number().int().min(1).max(60).default(5),
+        location: z.string().trim().max(255).optional(),
+        locationLat: z.number().optional(),
+        locationLng: z.number().optional(),
+        travelers: z.number().int().min(1).max(50).default(1),
+        currency: z.enum(CURRENCIES).default("EUR"),
+        budget: z.number().nonnegative().max(9_999_999_999).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
+      const endDate = input.startDate
+        ? addDaysToIsoDate(input.startDate, input.numDays - 1)
+        : undefined;
       const tripId = await createTrip({
         ...input,
+        location: input.location || undefined,
+        endDate,
         ownerId: ctx.user.id,
       });
-      // Create 5 default days
-      const db = await (await import("./db")).getDb();
-      if (db) {
-        const { itineraryDaysV2 } = await import("../drizzle/schema");
-        for (let i = 1; i <= 5; i++) {
-          await db.insert(itineraryDaysV2).values({
-            tripId,
-            dayNumber: i,
-            label: `Dia ${i}`,
-          });
-        }
-      }
+      await createItineraryDays(
+        Array.from({ length: input.numDays }, (_, i) => ({
+          tripId,
+          dayNumber: i + 1,
+          label: `Dia ${i + 1}`,
+          date: input.startDate ? addDaysToIsoDate(input.startDate, i) : undefined,
+        }))
+      );
       return getTripById(tripId);
     }),
 
@@ -78,15 +116,18 @@ const tripsRouter = router({
     .input(
       z.object({
         tripId: z.number(),
-        name: z.string().optional(),
-        description: z.string().optional(),
+        name: z.string().trim().min(1).max(255).optional(),
+        description: z.string().max(2000).optional(),
         startDate: z.string().optional(),
         endDate: z.string().optional(),
+        location: z.string().trim().max(255).optional(),
+        budget: z.number().nonnegative().max(9_999_999_999).nullable().optional(),
+        currency: z.enum(CURRENCIES).optional(),
+        travelers: z.number().int().min(1).max(50).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Trip not found");
+      await requireOwnTrip(input.tripId, ctx.user.id);
       const { tripId, ...data } = input;
       await updateTrip(tripId, data);
       return getTripById(tripId);
@@ -192,7 +233,7 @@ const attractionsRouter = router({
     }),
 
   searchPlaces: publicProcedure
-    .input(z.object({ query: z.string().min(1) }))
+    .input(z.object({ query: z.string().min(1), near: z.string().max(255).optional() }))
     .query(async ({ input }) => {
       try {
         const data = await makeRequest<{
@@ -207,7 +248,7 @@ const attractionsRouter = router({
           }>;
           status: string;
         }>("/maps/api/place/textsearch/json", {
-          query: input.query + " Sicilia",
+          query: input.near ? `${input.query} ${input.near}` : input.query,
           language: "pt",
         });
         if (data.status !== "OK" && data.status !== "ZERO_RESULTS") {
@@ -255,7 +296,7 @@ const itineraryRouter = router({
         dayId: z.number(),
         startTime: z.string().optional(),
         endTime: z.string().optional(),
-        accommodationId: z.number().optional(),
+        accommodationId: z.number().nullable().optional(),
       })
     )
     .mutation(async ({ input }) => {
@@ -285,11 +326,11 @@ const itineraryRouter = router({
       return { success: true };
     }),
 
-  getDayAttractions: protectedProcedure
-    .input(z.object({ dayId: z.number() }))
-    .query(async ({ input }) => {
-      const result = await getDayWithAttractionsV2(input.dayId);
-      return result?.attractions ?? [];
+  getSchedule: protectedProcedure
+    .input(z.object({ tripId: z.number() }))
+    .query(async ({ input, ctx }) => {
+      await requireOwnTrip(input.tripId, ctx.user.id);
+      return getScheduleByTrip(input.tripId);
     }),
 
   reorder: protectedProcedure
@@ -460,6 +501,141 @@ const collaboratorsRouter = router({
     }),
 });
 
+// ─── Budget Router ───────────────────────────────────────────────────────────
+
+const money = z.number().positive().max(9_999_999_999);
+
+async function requireOwnExpense(id: number, userId: number) {
+  const expense = await getExpenseById(id);
+  if (!expense) throw new TRPCError({ code: "NOT_FOUND", message: "Expense not found" });
+  await requireOwnTrip(expense.tripId, userId);
+  return expense;
+}
+
+const budgetRouter = router({
+  listExpenses: protectedProcedure
+    .input(z.object({ tripId: z.number() }))
+    .query(async ({ input, ctx }) => {
+      await requireOwnTrip(input.tripId, ctx.user.id);
+      return getExpensesByTrip(input.tripId);
+    }),
+
+  addExpense: protectedProcedure
+    .input(
+      z.object({
+        tripId: z.number(),
+        title: z.string().trim().min(1).max(255),
+        amount: money,
+        category: z.enum(EXPENSE_CATEGORIES),
+        isPaid: z.boolean().default(false),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      await requireOwnTrip(input.tripId, ctx.user.id);
+      const id = await createExpense({ ...input, createdBy: ctx.user.id });
+      return getExpenseById(id);
+    }),
+
+  updateExpense: protectedProcedure
+    .input(
+      z.object({
+        id: z.number(),
+        title: z.string().trim().min(1).max(255).optional(),
+        amount: money.optional(),
+        category: z.enum(EXPENSE_CATEGORIES).optional(),
+        isPaid: z.boolean().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      await requireOwnExpense(input.id, ctx.user.id);
+      const { id, ...data } = input;
+      await updateExpense(id, data);
+      return getExpenseById(id);
+    }),
+
+  deleteExpense: protectedProcedure
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      await requireOwnExpense(input.id, ctx.user.id);
+      await deleteExpense(input.id);
+      return { success: true };
+    }),
+});
+
+// ─── Packing Router ──────────────────────────────────────────────────────────
+
+const packingItemInput = z.object({
+  name: z.string().trim().min(1).max(255),
+  category: z.enum(PACKING_CATEGORIES),
+  quantity: z.number().int().min(1).max(99).default(1),
+});
+
+async function requireOwnPackingItem(id: number, userId: number) {
+  const item = await getPackingItemById(id);
+  if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Item not found" });
+  await requireOwnTrip(item.tripId, userId);
+  return item;
+}
+
+const packingRouter = router({
+  list: protectedProcedure
+    .input(z.object({ tripId: z.number() }))
+    .query(async ({ input, ctx }) => {
+      await requireOwnTrip(input.tripId, ctx.user.id);
+      return getPackingItemsByTrip(input.tripId);
+    }),
+
+  // Ignora itens que já estão na lista (mesmo nome), para as sugestões não duplicarem.
+  addItems: protectedProcedure
+    .input(z.object({ tripId: z.number(), items: z.array(packingItemInput).min(1).max(100) }))
+    .mutation(async ({ input, ctx }) => {
+      await requireOwnTrip(input.tripId, ctx.user.id);
+      const existing = await getPackingItemsByTrip(input.tripId);
+      const seen = new Set(existing.map((i) => i.name.toLocaleLowerCase("pt-BR")));
+      const rows = input.items.filter((item) => {
+        const key = item.name.toLocaleLowerCase("pt-BR");
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      await createPackingItems(rows.map((item) => ({ ...item, tripId: input.tripId })));
+      return { added: rows.length };
+    }),
+
+  updateItem: protectedProcedure
+    .input(
+      z.object({
+        id: z.number(),
+        name: z.string().trim().min(1).max(255).optional(),
+        category: z.enum(PACKING_CATEGORIES).optional(),
+        quantity: z.number().int().min(1).max(99).optional(),
+        isPacked: z.boolean().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      await requireOwnPackingItem(input.id, ctx.user.id);
+      const { id, ...data } = input;
+      await updatePackingItem(id, data);
+      return { success: true };
+    }),
+
+  removeItem: protectedProcedure
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      await requireOwnPackingItem(input.id, ctx.user.id);
+      await deletePackingItem(input.id);
+      return { success: true };
+    }),
+
+  setAllPacked: protectedProcedure
+    .input(z.object({ tripId: z.number(), isPacked: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      await requireOwnTrip(input.tripId, ctx.user.id);
+      await setAllPackingItemsPacked(input.tripId, input.isPacked);
+      return { success: true };
+    }),
+});
+
 // ─── App Router ───────────────────────────────────────────────────────────────
 
 export const appRouter = router({
@@ -477,6 +653,8 @@ export const appRouter = router({
   itinerary: itineraryRouter,
   export: exportRouter,
   collaborators: collaboratorsRouter,
+  budget: budgetRouter,
+  packing: packingRouter,
 });
 
 export type AppRouter = typeof appRouter;
