@@ -1,0 +1,25 @@
+{
+  "scanned": "2026-12-02",
+  "findings": {
+    "fonts": "Inter (body, client/index.html:13; client/src/index.css:43) + Plus Jakarta Sans (display, client/src/index.css:44)",
+    "palette": "OKLCH custom properties under shadcn names, purple primary oklch(0.52 0.25 293) (client/src/index.css:57); components also use raw Tailwind palette classes (violet, fuchsia, blue, emerald, amber)",
+    "motion": "tw-animate-css (package.json:106) and Tailwind transitions; framer-motion 12 installed but unused (package.json:65)",
+    "spacing": "Tailwind v4 default scale, --radius 0.9rem (client/src/index.css:50)",
+    "framework": "React 19 + Vite 7 SPA, wouter with one route (/), Tailwind v4, shadcn/ui",
+    "brand": "purple stated by the user (\"Use o tema roxo ainda\"); map pin colours stated by the user: idea amber, confirmed green, lodging blue",
+    "product": "runs locally (dev server on :3000, MariaDB); every screen after the login needs a session; Google Maps needs a key and shows a placeholder without one"
+  },
+  "preserve": [
+    "the purple anchor colour",
+    "the map pin colours (idea amber, confirmed green, lodging blue)",
+    "shadcn token names and Tailwind v4",
+    "every screen, tab, dialog, field and handler"
+  ],
+  "introduce": [
+    "a theme's palette, faces, radius and surfaces on the existing shell",
+    "every colour through a token, no raw palette classes",
+    "the app type scale",
+    "focus and the eight control states",
+    "loading, empty, error and full states where the app has logic for them"
+  ]
+}
