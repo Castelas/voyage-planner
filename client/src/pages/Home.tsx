@@ -142,7 +142,13 @@ function LoginPage() {
         window.location.reload();
         return;
       }
-      setError(res.status === 401 ? "Senha incorreta." : "Não foi possível entrar agora.");
+      setError(
+        res.status === 401
+          ? "Senha incorreta."
+          : res.status === 503
+            ? "O site está sem banco de dados."
+            : "Não foi possível entrar agora."
+      );
     } catch {
       setError("Sem conexão com o servidor.");
     }

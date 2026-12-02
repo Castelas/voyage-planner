@@ -36,6 +36,10 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 // Hosts like Railway start from an empty database and never run drizzle-kit,
 // so pending migrations are applied on every boot.
 async function runMigrations() {
+  if (!process.env.DATABASE_URL) {
+    console.error("[Database] DATABASE_URL is not set: nothing can be saved and nobody can sign in until it is.");
+    return;
+  }
   const database = await db.getDb();
   if (!database) return;
   try {
@@ -66,6 +70,12 @@ async function startServer() {
     const { password } = req.body as { password?: string };
     if (!password || password !== adminPassword) {
       res.status(401).json({ error: "Invalid password" });
+      return;
+    }
+    // Without a database the session could not find its user, so the login would only look like it worked.
+    if (!(await db.getDb())) {
+      console.error("[Auth] Simple login refused: DATABASE_URL is not set");
+      res.status(503).json({ error: "Database not configured" });
       return;
     }
     try {

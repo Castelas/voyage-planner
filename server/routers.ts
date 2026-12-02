@@ -43,7 +43,7 @@ import {
   deletePackingItem,
   setAllPackingItemsPacked,
 } from "./db";
-import { computeRoute, searchPlaces } from "./_core/map";
+import { computeRoute, mapsConfigured, searchPlaces } from "./_core/map";
 
 async function requireOwnTrip(tripId: number, userId: number) {
   const trip = await getTripById(tripId);
@@ -235,6 +235,7 @@ const attractionsRouter = router({
   searchPlaces: publicProcedure
     .input(z.object({ query: z.string().min(1), near: z.string().max(255).optional() }))
     .query(async ({ input }) => {
+      if (!mapsConfigured()) return [];
       try {
         return await searchPlaces(input.near ? `${input.query} ${input.near}` : input.query);
       } catch (err) {
@@ -330,6 +331,7 @@ const itineraryRouter = router({
       })
     )
     .query(async ({ input }) => {
+      if (!mapsConfigured()) return null;
       try {
         return await computeRoute(input.waypoints);
       } catch (err) {

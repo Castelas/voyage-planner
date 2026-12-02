@@ -18,6 +18,11 @@ type MapsConfig = {
   apiKey: string;
 };
 
+/** False until a Google key (or the Forge proxy) is set; callers then skip map requests quietly. */
+export function mapsConfigured(): boolean {
+  return Boolean(ENV.googleMapsApiKey || (ENV.forgeApiUrl && ENV.forgeApiKey));
+}
+
 function getMapsConfig(): MapsConfig {
   if (ENV.googleMapsApiKey) {
     return { baseUrl: "https://maps.googleapis.com", apiKey: ENV.googleMapsApiKey };
