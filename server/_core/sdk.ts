@@ -30,13 +30,9 @@ const GET_USER_INFO_WITH_JWT_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserI
 
 class OAuthService {
   constructor(private client: ReturnType<typeof axios.create>) {
-    // Password login (ADMIN_PASSWORD) needs no OAuth server, so the missing URL is only an error without it.
+    // OAuth is optional: email accounts work without it, so a missing URL is not worth a log line.
     if (ENV.oAuthServerUrl) {
       console.log("[OAuth] Initialized with baseURL:", ENV.oAuthServerUrl);
-    } else if (!process.env.ADMIN_PASSWORD) {
-      console.error(
-        "[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable."
-      );
     }
   }
 

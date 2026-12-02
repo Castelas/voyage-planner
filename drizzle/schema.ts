@@ -15,7 +15,10 @@ export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   name: text("name"),
-  email: varchar("email", { length: 320 }),
+  // Stored lowercase, so the unique index works the same under case-sensitive (TiDB) and -insensitive collations.
+  email: varchar("email", { length: 320 }).unique(),
+  // scrypt hash for email + password accounts; null for accounts that sign in some other way.
+  passwordHash: varchar("passwordHash", { length: 255 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -208,6 +211,21 @@ export const tripCollaborators = mysqlTable("trip_collaborators", {
 
 export type TripCollaborator = typeof tripCollaborators.$inferSelect;
 export type InsertTripCollaborator = typeof tripCollaborators.$inferInsert;
+
+// Convites para e-mails que ainda não têm conta; viram colaboradores quando a conta é criada.
+export const tripInvites = mysqlTable("trip_invites", {
+  id: int("id").autoincrement().primaryKey(),
+  tripId: int("tripId")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  email: varchar("email", { length: 320 }).notNull(),
+  invitedBy: int("invitedBy").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  uniqueInvite: unique("unique_invite").on(table.tripId, table.email),
+}));
+
+export type TripInvite = typeof tripInvites.$inferSelect;
 
 // Despesas do orçamento (categoria validada na API para evitar migrations ao mudar a lista)
 export const expenses = mysqlTable("expenses", {

@@ -29,8 +29,19 @@ import {
   reorderAttractionInDayV2,
   toggleVoteV2,
   getUserVotesV2,
+  addCollaborator,
   removeCollaborator,
-  getCollaboratorsByTrip,
+  getCollaboratorRole,
+  getCollaboratorUsers,
+  getUserTripsAsCollaborator,
+  getUserById,
+  getUserByEmail,
+  getUserNames,
+  getAttractionV2ById,
+  getItineraryDayById,
+  getInvitesByTrip,
+  createInvite,
+  deleteInvite,
   getExpensesByTrip,
   getExpenseById,
   createExpense,
@@ -44,14 +55,48 @@ import {
   setAllPackingItemsPacked,
 } from "./db";
 import { computeRoute, mapsConfigured, searchPlaces } from "./_core/map";
+import { publicUser, registerAccount, signIn } from "./accounts";
+import type { Trip } from "../drizzle/schema";
 
-async function requireOwnTrip(tripId: number, userId: number) {
+// ─── Access ──────────────────────────────────────────────────────────────────
+// The owner and the people they add (editors) can change everything in a trip;
+// only the owner can delete it or manage who is in it. Everyone else gets
+// "not found", so trip ids reveal nothing.
+
+type TripRole = "owner" | "editor";
+
+async function requireTrip(tripId: number, userId: number): Promise<{ trip: Trip; role: TripRole }> {
   const trip = await getTripById(tripId);
-  if (!trip || trip.ownerId !== userId) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
-  }
+  if (trip?.ownerId === userId) return { trip, role: "owner" };
+  if (trip && (await getCollaboratorRole(tripId, userId))) return { trip, role: "editor" };
+  throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+}
+
+async function requireTripOwner(tripId: number, userId: number) {
+  const { trip, role } = await requireTrip(tripId, userId);
+  if (role !== "owner") throw new TRPCError({ code: "FORBIDDEN", message: "Only the trip owner can do this" });
   return trip;
 }
+
+async function requireAttraction(id: number, userId: number) {
+  const attraction = await getAttractionV2ById(id);
+  if (!attraction) throw new TRPCError({ code: "NOT_FOUND", message: "Attraction not found" });
+  await requireTrip(attraction.tripId, userId);
+  return attraction;
+}
+
+async function requireDay(id: number, userId: number) {
+  const day = await getItineraryDayById(id);
+  if (!day) throw new TRPCError({ code: "NOT_FOUND", message: "Day not found" });
+  await requireTrip(day.tripId, userId);
+  return day;
+}
+
+function requireSameTrip(a: { tripId: number }, b: { tripId: number }) {
+  if (a.tripId !== b.tripId) throw new TRPCError({ code: "BAD_REQUEST", message: "Not in the same trip" });
+}
+
+const emailInput = z.string().trim().toLowerCase().pipe(z.email().max(320));
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -65,7 +110,13 @@ function addDaysToIsoDate(date: string, days: number) {
 
 const tripsRouter = router({
   list: protectedProcedure.query(async ({ ctx }) => {
-    return getTripsByUserId(ctx.user.id);
+    const owned = await getTripsByUserId(ctx.user.id);
+    const shared = await getUserTripsAsCollaborator(ctx.user.id);
+    const ownerNames = await getUserNames(Array.from(new Set(shared.map((trip) => trip.ownerId))));
+    return [
+      ...owned.map((trip) => ({ ...trip, role: "owner" as TripRole, ownerName: null as string | null })),
+      ...shared.map((trip) => ({ ...trip, role: "editor" as TripRole, ownerName: ownerNames.get(trip.ownerId) ?? null })),
+    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }),
 
   create: protectedProcedure
@@ -107,9 +158,8 @@ const tripsRouter = router({
   get: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .query(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Trip not found");
-      return trip;
+      const { trip, role } = await requireTrip(input.tripId, ctx.user.id);
+      return { ...trip, role };
     }),
 
   update: protectedProcedure
@@ -127,17 +177,17 @@ const tripsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      await requireOwnTrip(input.tripId, ctx.user.id);
+      const { role } = await requireTrip(input.tripId, ctx.user.id);
       const { tripId, ...data } = input;
       await updateTrip(tripId, data);
-      return getTripById(tripId);
+      const trip = await getTripById(tripId);
+      return trip ? { ...trip, role } : undefined;
     }),
 
   delete: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .mutation(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Trip not found");
+      await requireTripOwner(input.tripId, ctx.user.id);
       await deleteTrip(input.tripId);
       return { success: true };
     }),
@@ -149,8 +199,7 @@ const attractionsRouter = router({
   listByTrip: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .query(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Trip not found");
+      await requireTrip(input.tripId, ctx.user.id);
       const attractions = await getAttractionsByTrip(input.tripId);
       const ids = attractions.map((a) => a.id);
       const userVotes = ids.length > 0 ? await getUserVotesV2(ctx.user.id) : [];
@@ -181,8 +230,7 @@ const attractionsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Trip not found");
+      await requireTrip(input.tripId, ctx.user.id);
       const { tripId, ...data } = input;
       const id = await createAttractionV2({
         ...data,
@@ -213,14 +261,16 @@ const attractionsRouter = router({
         status: z.enum(["idea", "confirmed"]).optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      await requireAttraction(input.id, ctx.user.id);
       const { id, ...data } = input;
       await updateAttractionV2(id, data);
     }),
 
   delete: protectedProcedure
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      await requireAttraction(input.id, ctx.user.id);
       await deleteAttractionV2(input.id);
       return { success: true };
     }),
@@ -228,6 +278,7 @@ const attractionsRouter = router({
   vote: protectedProcedure
     .input(z.object({ attractionId: z.number() }))
     .mutation(async ({ input, ctx }) => {
+      await requireAttraction(input.attractionId, ctx.user.id);
       const added = await toggleVoteV2(ctx.user.id, input.attractionId);
       return { added };
     }),
@@ -258,8 +309,7 @@ const itineraryRouter = router({
   getDays: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .query(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Trip not found");
+      await requireTrip(input.tripId, ctx.user.id);
       return getDaysByTrip(input.tripId);
     }),
 
@@ -272,7 +322,11 @@ const itineraryRouter = router({
         accommodationId: z.number().nullable().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      const day = await requireDay(input.dayId, ctx.user.id);
+      if (input.accommodationId != null) {
+        requireSameTrip(day, await requireAttraction(input.accommodationId, ctx.user.id));
+      }
       const { dayId, ...data } = input;
       await updateItineraryDay(dayId, data);
       return { success: true };
@@ -287,14 +341,17 @@ const itineraryRouter = router({
         time: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      const attraction = await requireAttraction(input.attractionId, ctx.user.id);
+      requireSameTrip(attraction, await requireDay(input.dayId, ctx.user.id));
       await addAttractionToDayV2(input.attractionId, input.dayId, input.order, input.time);
       return { success: true };
     }),
 
   removeFromDay: protectedProcedure
     .input(z.object({ attractionId: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      await requireAttraction(input.attractionId, ctx.user.id);
       await removeAttractionFromDayV2(input.attractionId);
       return { success: true };
     }),
@@ -302,7 +359,7 @@ const itineraryRouter = router({
   getSchedule: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .query(async ({ input, ctx }) => {
-      await requireOwnTrip(input.tripId, ctx.user.id);
+      await requireTrip(input.tripId, ctx.user.id);
       return getScheduleByTrip(input.tripId);
     }),
 
@@ -313,7 +370,8 @@ const itineraryRouter = router({
         orderedAttractionIds: z.array(z.number()),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      await requireDay(input.dayId, ctx.user.id);
       await reorderAttractionInDayV2(input.dayId, input.orderedAttractionIds);
       return { success: true };
     }),
@@ -347,9 +405,8 @@ const exportRouter = router({
   exportToGoogleDrive: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .mutation(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Trip not found");
-      
+      const { trip } = await requireTrip(input.tripId, ctx.user.id);
+
       // Generate document content
       let content = `# Roteiro de Viagem: ${trip.name}\n\n`;
       if (trip.description) content += `${trip.description}\n\n`;
@@ -400,39 +457,64 @@ const exportRouter = router({
     }),
 });
 
-// ─── Collaborators Router ────────────────────────────────────────────────────
+// ─── Sharing Router ──────────────────────────────────────────────────────────
 
-const collaboratorsRouter = router({
-  add: protectedProcedure
-    .input(
-      z.object({
-        tripId: z.number(),
-        userEmail: z.string().email(),
-        role: z.enum(["owner", "editor", "viewer"]).default("editor"),
-      })
-    )
+const sharingRouter = router({
+  members: protectedProcedure
+    .input(z.object({ tripId: z.number() }))
+    .query(async ({ input, ctx }) => {
+      const { trip, role } = await requireTrip(input.tripId, ctx.user.id);
+      const [owner, collaborators, invites] = await Promise.all([
+        getUserById(trip.ownerId),
+        getCollaboratorUsers(trip.id),
+        getInvitesByTrip(trip.id),
+      ]);
+      return {
+        role,
+        owner: { userId: trip.ownerId, name: owner?.name ?? null, email: owner?.email ?? null },
+        collaborators,
+        invites,
+      };
+    }),
+
+  // Someone with an account joins right away; any other email waits until it signs up.
+  invite: protectedProcedure
+    .input(z.object({ tripId: z.number(), email: emailInput }))
     .mutation(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Not authorized");
-      // In production, lookup user by email
-      // For now, just return success
+      const trip = await requireTripOwner(input.tripId, ctx.user.id);
+      const user = await getUserByEmail(input.email);
+      if (user?.id === trip.ownerId) throw new TRPCError({ code: "CONFLICT", message: "Already in this trip" });
+      if (user) {
+        await addCollaborator(trip.id, user.id, "editor");
+        return { status: "added" as const, name: user.name };
+      }
+      await createInvite(trip.id, input.email, ctx.user.id);
+      return { status: "invited" as const, name: null };
+    }),
+
+  removeMember: protectedProcedure
+    .input(z.object({ tripId: z.number(), userId: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      const trip = await requireTripOwner(input.tripId, ctx.user.id);
+      if (input.userId === trip.ownerId) throw new TRPCError({ code: "BAD_REQUEST", message: "The owner stays" });
+      await removeCollaborator(trip.id, input.userId);
       return { success: true };
     }),
 
-  list: protectedProcedure
-    .input(z.object({ tripId: z.number() }))
-    .query(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Not authorized");
-      return getCollaboratorsByTrip(input.tripId);
+  cancelInvite: protectedProcedure
+    .input(z.object({ tripId: z.number(), email: emailInput }))
+    .mutation(async ({ input, ctx }) => {
+      const trip = await requireTripOwner(input.tripId, ctx.user.id);
+      await deleteInvite(trip.id, input.email);
+      return { success: true };
     }),
 
-  remove: protectedProcedure
-    .input(z.object({ tripId: z.number(), userId: z.number() }))
+  leave: protectedProcedure
+    .input(z.object({ tripId: z.number() }))
     .mutation(async ({ input, ctx }) => {
-      const trip = await getTripById(input.tripId);
-      if (!trip || trip.ownerId !== ctx.user.id) throw new Error("Not authorized");
-      await removeCollaborator(input.tripId, input.userId);
+      const { role } = await requireTrip(input.tripId, ctx.user.id);
+      if (role === "owner") throw new TRPCError({ code: "BAD_REQUEST", message: "The owner cannot leave" });
+      await removeCollaborator(input.tripId, ctx.user.id);
       return { success: true };
     }),
 });
@@ -441,10 +523,10 @@ const collaboratorsRouter = router({
 
 const money = z.number().positive().max(9_999_999_999);
 
-async function requireOwnExpense(id: number, userId: number) {
+async function requireExpense(id: number, userId: number) {
   const expense = await getExpenseById(id);
   if (!expense) throw new TRPCError({ code: "NOT_FOUND", message: "Expense not found" });
-  await requireOwnTrip(expense.tripId, userId);
+  await requireTrip(expense.tripId, userId);
   return expense;
 }
 
@@ -452,7 +534,7 @@ const budgetRouter = router({
   listExpenses: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .query(async ({ input, ctx }) => {
-      await requireOwnTrip(input.tripId, ctx.user.id);
+      await requireTrip(input.tripId, ctx.user.id);
       return getExpensesByTrip(input.tripId);
     }),
 
@@ -467,7 +549,7 @@ const budgetRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      await requireOwnTrip(input.tripId, ctx.user.id);
+      await requireTrip(input.tripId, ctx.user.id);
       const id = await createExpense({ ...input, createdBy: ctx.user.id });
       return getExpenseById(id);
     }),
@@ -483,7 +565,7 @@ const budgetRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      await requireOwnExpense(input.id, ctx.user.id);
+      await requireExpense(input.id, ctx.user.id);
       const { id, ...data } = input;
       await updateExpense(id, data);
       return getExpenseById(id);
@@ -492,7 +574,7 @@ const budgetRouter = router({
   deleteExpense: protectedProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input, ctx }) => {
-      await requireOwnExpense(input.id, ctx.user.id);
+      await requireExpense(input.id, ctx.user.id);
       await deleteExpense(input.id);
       return { success: true };
     }),
@@ -506,10 +588,10 @@ const packingItemInput = z.object({
   quantity: z.number().int().min(1).max(99).default(1),
 });
 
-async function requireOwnPackingItem(id: number, userId: number) {
+async function requirePackingItem(id: number, userId: number) {
   const item = await getPackingItemById(id);
   if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Item not found" });
-  await requireOwnTrip(item.tripId, userId);
+  await requireTrip(item.tripId, userId);
   return item;
 }
 
@@ -517,7 +599,7 @@ const packingRouter = router({
   list: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .query(async ({ input, ctx }) => {
-      await requireOwnTrip(input.tripId, ctx.user.id);
+      await requireTrip(input.tripId, ctx.user.id);
       return getPackingItemsByTrip(input.tripId);
     }),
 
@@ -525,7 +607,7 @@ const packingRouter = router({
   addItems: protectedProcedure
     .input(z.object({ tripId: z.number(), items: z.array(packingItemInput).min(1).max(100) }))
     .mutation(async ({ input, ctx }) => {
-      await requireOwnTrip(input.tripId, ctx.user.id);
+      await requireTrip(input.tripId, ctx.user.id);
       const existing = await getPackingItemsByTrip(input.tripId);
       const seen = new Set(existing.map((i) => i.name.toLocaleLowerCase("pt-BR")));
       const rows = input.items.filter((item) => {
@@ -549,7 +631,7 @@ const packingRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      await requireOwnPackingItem(input.id, ctx.user.id);
+      await requirePackingItem(input.id, ctx.user.id);
       const { id, ...data } = input;
       await updatePackingItem(id, data);
       return { success: true };
@@ -558,7 +640,7 @@ const packingRouter = router({
   removeItem: protectedProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input, ctx }) => {
-      await requireOwnPackingItem(input.id, ctx.user.id);
+      await requirePackingItem(input.id, ctx.user.id);
       await deletePackingItem(input.id);
       return { success: true };
     }),
@@ -566,7 +648,7 @@ const packingRouter = router({
   setAllPacked: protectedProcedure
     .input(z.object({ tripId: z.number(), isPacked: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
-      await requireOwnTrip(input.tripId, ctx.user.id);
+      await requireTrip(input.tripId, ctx.user.id);
       await setAllPackingItemsPacked(input.tripId, input.isPacked);
       return { success: true };
     }),
@@ -577,7 +659,19 @@ const packingRouter = router({
 export const appRouter = router({
   system: systemRouter,
   auth: router({
-    me: publicProcedure.query((opts) => opts.ctx.user),
+    me: publicProcedure.query(({ ctx }) => (ctx.user ? publicUser(ctx.user) : null)),
+    register: publicProcedure
+      .input(
+        z.object({
+          name: z.string().trim().min(1).max(80),
+          email: emailInput,
+          password: z.string().min(8).max(200),
+        })
+      )
+      .mutation(({ ctx, input }) => registerAccount(ctx, input)),
+    login: publicProcedure
+      .input(z.object({ email: emailInput, password: z.string().min(1).max(200) }))
+      .mutation(({ ctx, input }) => signIn(ctx, input)),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
@@ -588,7 +682,7 @@ export const appRouter = router({
   attractions: attractionsRouter,
   itinerary: itineraryRouter,
   export: exportRouter,
-  collaborators: collaboratorsRouter,
+  sharing: sharingRouter,
   budget: budgetRouter,
   packing: packingRouter,
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TRPCClientError } from "@trpc/client";
 import { trpc } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 import { SiciliaMap } from "@/components/SiciliaMap";
@@ -8,6 +9,7 @@ import { AddAttractionDialog } from "@/components/AddAttractionDialog";
 import { AttractionCard } from "@/components/AttractionCard";
 import { BudgetPanel } from "@/components/BudgetPanel";
 import { PackingPanel } from "@/components/PackingPanel";
+import { SharingDialog } from "@/components/SharingDialog";
 import { TripSelector } from "@/components/TripSelector";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +29,7 @@ import {
   Map as MapIcon,
   Plus,
   Search,
+  Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -106,12 +109,21 @@ export default function HomePage() {
     setSelectedTripId(tripId);
   }, []);
 
+  // Forget the open trip on sign-out, so the next account on this browser starts from its own list.
+  const handleLogout = useCallback(() => {
+    selectTrip(null);
+    toast.dismiss();
+    void logout();
+  }, [selectTrip, logout]);
+
   if (loading) return <SplashScreen />;
   if (!user) return <LoginPage />;
   if (!selectedTripId) {
-    return <TripSelector onSelectTrip={selectTrip} onLogout={logout} userName={user.name} />;
+    return <TripSelector onSelectTrip={selectTrip} onLogout={handleLogout} userName={user.name} />;
   }
-  return <TripWorkspace key={selectedTripId} tripId={selectedTripId} onExit={() => selectTrip(null)} onLogout={logout} />;
+  return (
+    <TripWorkspace key={selectedTripId} tripId={selectedTripId} onExit={() => selectTrip(null)} onLogout={handleLogout} />
+  );
 }
 
 function SplashScreen() {
@@ -122,37 +134,47 @@ function SplashScreen() {
   );
 }
 
+function authErrorMessage(error: unknown) {
+  if (!(error instanceof TRPCClientError) || !error.data) return "Sem conexão com o servidor.";
+  switch (error.data.code) {
+    case "UNAUTHORIZED":
+      return "E-mail ou senha incorretos.";
+    case "CONFLICT":
+      return "Já existe uma conta com esse e-mail.";
+    case "TOO_MANY_REQUESTS":
+      return "Muitas tentativas. Tente de novo em 15 minutos.";
+    case "SERVICE_UNAVAILABLE":
+      return "O site está sem banco de dados.";
+    case "BAD_REQUEST":
+      return "Confira o e-mail e a senha.";
+    default:
+      return "Não foi possível entrar agora.";
+  }
+}
+
 function LoginPage() {
   const hasOAuth = !!import.meta.env.VITE_OAUTH_PORTAL_URL;
+  const utils = trpc.useUtils();
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
 
-  const handleSimpleLogin = async (e: React.FormEvent) => {
+  const handlers = {
+    onSuccess: () => utils.auth.me.invalidate(),
+    onError: (err: unknown) => setError(authErrorMessage(err)),
+  };
+  const login = trpc.auth.login.useMutation(handlers);
+  const register = trpc.auth.register.useMutation(handlers);
+  const submitting = login.isPending || register.isPending;
+  const isRegister = mode === "register";
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError("");
-    try {
-      const res = await fetch("/api/auth/simple-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      if (res.ok) {
-        window.location.reload();
-        return;
-      }
-      setError(
-        res.status === 401
-          ? "Senha incorreta."
-          : res.status === 503
-            ? "O site está sem banco de dados."
-            : "Não foi possível entrar agora."
-      );
-    } catch {
-      setError("Sem conexão com o servidor.");
-    }
-    setSubmitting(false);
+    if (isRegister) register.mutate({ name, email, password });
+    else login.mutate({ email, password });
   };
 
   return (
@@ -168,27 +190,71 @@ function LoginPage() {
             </a>
           </Button>
         ) : (
-          <form onSubmit={handleSimpleLogin} className="w-full max-w-xs space-y-4">
+          <form onSubmit={handleSubmit} className="w-full max-w-xs space-y-4">
+            <h2 className="text-2xl">{isRegister ? "Criar conta" : "Entrar"}</h2>
+            {isRegister && (
+              <div className="space-y-1.5">
+                <Label htmlFor="name">Nome</Label>
+                <Input
+                  id="name"
+                  name="name"
+                  autoComplete="name"
+                  autoFocus
+                  maxLength={80}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              </div>
+            )}
             <div className="space-y-1.5">
-              <Label htmlFor="password">Senha de acesso</Label>
+              <Label htmlFor="email">E-mail</Label>
+              <Input
+                id="email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                autoFocus={!isRegister}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="password">Senha</Label>
               <Input
                 id="password"
                 name="password"
                 type="password"
-                autoComplete="current-password"
-                autoFocus
+                autoComplete={isRegister ? "new-password" : "current-password"}
+                minLength={isRegister ? 8 : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 aria-invalid={error ? true : undefined}
-                aria-describedby="login-help"
+                aria-describedby={isRegister ? "password-hint login-help" : "login-help"}
                 required
               />
-              <p id="login-help" className="min-h-[1lh] text-sm text-error" aria-live="polite">
-                {error}
-              </p>
+              {isRegister && (
+                <p id="password-hint" className="small-print">
+                  8 caracteres ou mais
+                </p>
+              )}
             </div>
+            <p id="login-help" className="min-h-[1lh] text-sm text-error" aria-live="polite">
+              {error}
+            </p>
             <Button type="submit" disabled={submitting} className="w-full" aria-busy={submitting}>
-              {submitting ? <Loader2 className="motion-safe:animate-spin" /> : "Entrar"}
+              {submitting ? <Loader2 className="motion-safe:animate-spin" /> : isRegister ? "Criar conta" : "Entrar"}
+            </Button>
+            <Button
+              variant="link"
+              className="w-full"
+              onClick={() => {
+                setMode(isRegister ? "login" : "register");
+                setError("");
+              }}
+            >
+              {isRegister ? "Já tenho conta" : "Criar conta"}
             </Button>
           </form>
         )}
@@ -204,6 +270,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
   const [mobileView, setMobileView] = useState<"panel" | "map">("panel");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [addKind, setAddKind] = useState<"attraction" | "accommodation" | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [selectedAttractionId, setSelectedAttractionId] = useState<number | null>(null);
   const [selectedDayId, setSelectedDayId] = useState<number | null>(null);
 
@@ -214,7 +281,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
 
   useEffect(() => {
     if (tripQuery.error) {
-      toast.error("Essa viagem não existe mais");
+      toast.error("Viagem não encontrada");
       onExit();
     }
   }, [tripQuery.error, onExit]);
@@ -361,6 +428,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
         trip={trip}
         onExit={onExit}
         onLogout={onLogout}
+        onShare={() => setShareOpen(true)}
         onExport={() => exportMutation.mutate({ tripId })}
         exporting={exportMutation.isPending}
       />
@@ -509,6 +577,8 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
         tripId={tripId}
         near={trip.location}
       />
+
+      <SharingDialog tripId={tripId} open={shareOpen} onOpenChange={setShareOpen} onLeft={onExit} />
     </div>
   );
 }
@@ -517,12 +587,14 @@ function TripHeader({
   trip,
   onExit,
   onLogout,
+  onShare,
   onExport,
   exporting,
 }: {
   trip: Trip;
   onExit: () => void;
   onLogout: () => void;
+  onShare: () => void;
   onExport: () => void;
   exporting: boolean;
 }) {
@@ -545,6 +617,10 @@ function TripHeader({
           {countdown && <span className="text-on-ink">{countdown}</span>}
         </p>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Button variant="band" size="sm" onClick={onShare} aria-label="Compartilhar">
+            <Users />
+            <span className="hidden sm:inline">Compartilhar</span>
+          </Button>
           <Button variant="band" size="sm" onClick={onExport} disabled={exporting} aria-label="Exportar roteiro">
             {exporting ? <Loader2 className="motion-safe:animate-spin" /> : <Download />}
             <span className="hidden sm:inline">Exportar</span>

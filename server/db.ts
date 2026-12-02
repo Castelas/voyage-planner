@@ -1,4 +1,4 @@
-import { eq, desc, asc, and, inArray } from "drizzle-orm";
+import { eq, desc, asc, and, inArray, isNotNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   InsertUser,
@@ -22,6 +22,7 @@ import {
   VoteV2,
   tripCollaborators,
   InsertTripCollaborator,
+  tripInvites,
   expenses,
   Expense,
   InsertExpense,
@@ -100,6 +101,54 @@ export async function getUserByOpenId(openId: string) {
   if (!db) return undefined;
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
   return result.length > 0 ? result[0] : undefined;
+}
+
+// ─── Email accounts ─────────────────────────────────────────────────────────
+
+export async function getUserById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  return result[0];
+}
+
+/** Emails are stored lowercase; pass a normalized address. */
+export async function getUserByEmail(email: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  return result[0];
+}
+
+export async function getUserNames(ids: number[]): Promise<Map<number, string | null>> {
+  const db = await getDb();
+  if (!db || ids.length === 0) return new Map();
+  const rows = await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids));
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+export async function hasPasswordAccounts(): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const rows = await db.select({ id: users.id }).from(users).where(isNotNull(users.passwordHash)).limit(1);
+  return rows.length > 0;
+}
+
+export async function createPasswordUser(data: { openId: string; name: string; email: string; passwordHash: string }): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const [result] = await db.insert(users).values({ ...data, loginMethod: "email", lastSignedIn: new Date() });
+  return result.insertId as number;
+}
+
+/** Turns an existing user (the old shared "admin" login) into an email account, keeping its trips. */
+export async function convertToPasswordUser(userId: number, data: { name: string; email: string; passwordHash: string }): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db
+    .update(users)
+    .set({ ...data, loginMethod: "email", lastSignedIn: new Date() })
+    .where(eq(users.id, userId));
 }
 
 // ─── Attractions ────────────────────────────────────────────────────────────
@@ -526,6 +575,65 @@ export async function setAllPackingItemsPacked(tripId: number, isPacked: boolean
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.update(packingItems).set({ isPacked }).where(eq(packingItems.tripId, tripId));
+}
+
+export async function getAttractionV2ById(id: number): Promise<AttractionV2 | undefined> {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(attractionsV2).where(eq(attractionsV2.id, id)).limit(1);
+  return result[0];
+}
+
+export async function getItineraryDayById(id: number): Promise<ItineraryDayV2 | undefined> {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(itineraryDaysV2).where(eq(itineraryDaysV2.id, id)).limit(1);
+  return result[0];
+}
+
+export async function getCollaboratorUsers(tripId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({ userId: users.id, name: users.name, email: users.email })
+    .from(tripCollaborators)
+    .innerJoin(users, eq(tripCollaborators.userId, users.id))
+    .where(eq(tripCollaborators.tripId, tripId))
+    .orderBy(asc(tripCollaborators.id));
+}
+
+// ─── Trip invites ────────────────────────────────────────────────────────────
+
+export async function getInvitesByTrip(tripId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({ email: tripInvites.email })
+    .from(tripInvites)
+    .where(eq(tripInvites.tripId, tripId))
+    .orderBy(asc(tripInvites.id));
+}
+
+export async function createInvite(tripId: number, email: string, invitedBy: number): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.insert(tripInvites).values({ tripId, email, invitedBy }).onDuplicateKeyUpdate({ set: { invitedBy } });
+}
+
+export async function deleteInvite(tripId: number, email: string): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(tripInvites).where(and(eq(tripInvites.tripId, tripId), eq(tripInvites.email, email)));
+}
+
+/** Gives a new account the trips its email was invited to, then clears those invites. */
+export async function acceptInvites(email: string, userId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const invites = await db.select({ tripId: tripInvites.tripId }).from(tripInvites).where(eq(tripInvites.email, email));
+  for (const invite of invites) await addCollaborator(invite.tripId, userId, "editor");
+  if (invites.length > 0) await db.delete(tripInvites).where(eq(tripInvites.email, email));
+  return invites.length;
 }
 
 export async function getCollaboratorRole(tripId: number, userId: number): Promise<string | null> {

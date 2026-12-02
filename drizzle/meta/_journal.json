@@ -36,6 +36,13 @@
       "when": 1793905940946,
       "tag": "0004_budget_and_packing",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1796222596186,
+      "tag": "0005_accounts_and_sharing",
+      "breakpoints": true
     }
   ]
 }

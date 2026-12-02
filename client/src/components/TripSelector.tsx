@@ -16,7 +16,7 @@ interface TripSelectorProps {
   userName?: string | null;
 }
 
-export function TripSelector({ onSelectTrip, onLogout }: TripSelectorProps) {
+export function TripSelector({ onSelectTrip, onLogout, userName }: TripSelectorProps) {
   const utils = trpc.useUtils();
   const [showWizard, setShowWizard] = useState(false);
   const [tripToDelete, setTripToDelete] = useState<Trip | null>(null);
@@ -35,9 +35,12 @@ export function TripSelector({ onSelectTrip, onLogout }: TripSelectorProps) {
       <header className="band-ink grain">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 md:px-6">
           <span className="font-display text-xl">Voyage Planner</span>
-          <Button variant="band" size="sm" onClick={onLogout}>
-            <LogOut /> Sair
-          </Button>
+          <span className="flex min-w-0 items-center gap-3">
+            {userName && <span className="truncate text-sm text-on-ink-2">{userName}</span>}
+            <Button variant="band" size="sm" onClick={onLogout}>
+              <LogOut /> Sair
+            </Button>
+          </span>
         </div>
       </header>
 
@@ -96,11 +99,13 @@ export function TripSelector({ onSelectTrip, onLogout }: TripSelectorProps) {
 function TripCard({ trip, onOpen, onDelete }: { trip: Trip; onOpen: () => void; onDelete: () => void }) {
   const countdown = tripCountdown(trip.startDate, trip.endDate);
   const range = formatDateRange(trip.startDate, trip.endDate);
+  const isOwner = trip.role === "owner";
 
   return (
     <li className="well relative">
       <button type="button" onClick={onOpen} className="block w-full p-6 pr-14 text-left">
         <h2 className="text-2xl">{trip.name}</h2>
+        {!isOwner && trip.ownerName && <p className="small-print mt-1">de {trip.ownerName}</p>}
         {trip.location && <p className="mt-2 text-sm text-ink-2">{trip.location}</p>}
         {trip.description && <p className="mt-1 line-clamp-2 text-sm text-ink-3">{trip.description}</p>}
         <span className="small-print mt-5 flex flex-wrap gap-x-4 gap-y-1">
@@ -110,15 +115,17 @@ function TripCard({ trip, onOpen, onDelete }: { trip: Trip; onOpen: () => void; 
           {countdown && <span className="text-signal">{countdown}</span>}
         </span>
       </button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`Excluir ${trip.name}`}
-        onClick={onDelete}
-        className="absolute top-4 right-4"
-      >
-        <Trash2 />
-      </Button>
+      {isOwner && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Excluir ${trip.name}`}
+          onClick={onDelete}
+          className="absolute top-4 right-4"
+        >
+          <Trash2 />
+        </Button>
+      )}
     </li>
   );
 }

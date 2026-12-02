@@ -15,5 +15,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["server/**/*.test.ts", "server/**/*.spec.ts"],
+    // Session tokens are signed with JWT_SECRET; an empty key cannot sign.
+    env: { JWT_SECRET: "test-secret" },
   },
 });

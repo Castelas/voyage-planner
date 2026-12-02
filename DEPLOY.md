@@ -21,12 +21,16 @@ O site roda no **Render** (plano Free) e o banco de dados no **TiDB Cloud Starte
 
 1. Crie uma conta em https://render.com entrando com o GitHub e libere o acesso ao repositório `voyage-planner`.
 2. Clique em **New** e depois em **Blueprint**. Escolha o repositório `voyage-planner` e o branch `claude/review-repository-IQR7J`.
-3. O Render lê o arquivo `render.yaml` e pede dois valores:
-   - `DATABASE_URL`: o endereço do banco do passo 1.
-   - `ADMIN_PASSWORD`: a senha para entrar no site (você escolhe).
-
-   O `JWT_SECRET` é gerado sozinho.
+3. O Render lê o arquivo `render.yaml` e pede a `DATABASE_URL`: o endereço do banco do passo 1. O `JWT_SECRET` é gerado sozinho.
 4. Confirme com **Deploy Blueprint**. Em uns 5 minutos o endereço aparece no topo da página do serviço, algo como `https://voyage-planner.onrender.com`.
+
+Se você criar o serviço sem o Blueprint (**New** → **Web Service**), escolha o mesmo branch e crie à mão, em **Environment**, a `DATABASE_URL` e a `JWT_SECRET` (o botão **Generate** cria um valor).
+
+## Contas
+
+Cada pessoa cria a própria conta com e-mail e senha na tela inicial. Para planejar junto, abra a viagem, clique em **Compartilhar** e adicione o e-mail da pessoa. Quem ainda não tem conta vê a viagem assim que se cadastrar com esse e-mail.
+
+A primeira conta criada fica com as viagens feitas antes, quando o site usava uma senha única (`ADMIN_PASSWORD`). Essa variável não é mais usada e pode ser apagada do Render.
 
 ## Mapa
 
