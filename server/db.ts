@@ -29,14 +29,26 @@ import {
   PackingItem,
   InsertPackingItem,
 } from "../drizzle/schema";
+import type { PoolOptions } from "mysql2";
 import { ENV } from "./_core/env";
+
+// TiDB Cloud, the free database in DEPLOY.md, refuses connections without TLS,
+// and the connection string it hands out does not always ask for it. TLS is
+// switched on for its hosts, or for any host with DATABASE_SSL=true, unless the
+// URL already carries an ssl parameter of its own.
+export function poolOptionsFor(url: string, forceTls = process.env.DATABASE_SSL === "true"): PoolOptions {
+  const { hostname, searchParams } = new URL(url);
+  const wantsTls = forceTls || hostname.endsWith(".tidbcloud.com");
+  if (!wantsTls || searchParams.has("ssl")) return { uri: url };
+  return { uri: url, ssl: { minVersion: "TLSv1.2", rejectUnauthorized: true, verifyIdentity: true } };
+}
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      _db = drizzle({ connection: poolOptionsFor(process.env.DATABASE_URL) });
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;

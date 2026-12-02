@@ -1,0 +1,21 @@
+# Render Blueprint (https://render.com/docs/blueprint-spec): the site as one free
+# web service. The database is a free TiDB Cloud Starter cluster outside Render;
+# DEPLOY.md has the steps.
+services:
+  - type: web
+    name: voyage-planner
+    runtime: node
+    plan: free
+    region: virginia
+    # Without it Render deploys the repo's default branch, which lacks this app.
+    branch: claude/review-repository-IQR7J
+    # --include=dev keeps Vite and esbuild installed even if NODE_ENV=production is set.
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
