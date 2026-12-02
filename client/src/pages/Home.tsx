@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 import { SiciliaMap } from "@/components/SiciliaMap";
@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { formatDateRange, formatDistance, pluralize, tripCountdown } from "@/lib/format";
+import { formatDateRange, formatDistance, pluralize, todayIso, tripCountdown } from "@/lib/format";
 
 type Attraction = RouterOutputs["attractions"]["listByTrip"][number];
 type Trip = NonNullable<RouterOutputs["trips"]["get"]>;
@@ -83,6 +83,11 @@ function initialTripId() {
 function initialView(): View {
   const tab = new URLSearchParams(window.location.search).get("tab");
   return (VIEWS as readonly string[]).includes(tab ?? "") ? (tab as View) : "attractions";
+}
+
+function initialDayNumber() {
+  const day = Number(new URLSearchParams(window.location.search).get("day"));
+  return Number.isInteger(day) && day > 0 ? day : null;
 }
 
 export default function HomePage() {
@@ -198,8 +203,8 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
 
   const tripQuery = trpc.trips.get.useQuery({ tripId }, { retry: false });
   const { data: attractions = [], isLoading: attractionsLoading } = trpc.attractions.listByTrip.useQuery({ tripId });
-  const { data: days = [] } = trpc.itinerary.getDays.useQuery({ tripId });
-  const { data: schedule = [] } = trpc.itinerary.getSchedule.useQuery({ tripId });
+  const { data: days = [], isLoading: daysLoading } = trpc.itinerary.getDays.useQuery({ tripId });
+  const { data: schedule = [], isLoading: scheduleLoading } = trpc.itinerary.getSchedule.useQuery({ tripId });
 
   useEffect(() => {
     if (tripQuery.error) {
@@ -208,12 +213,38 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
     }
   }, [tripQuery.error, onExit]);
 
+  // A day from the URL wins; otherwise Roteiro opens on the first day with stops, or the next day ahead.
+  const pendingDayRef = useRef<number | null>(initialDayNumber());
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (view !== "itinerary") {
+      autoOpenedRef.current = false;
+      return;
+    }
+    if (autoOpenedRef.current || selectedDayId != null || days.length === 0 || scheduleLoading) return;
+    autoOpenedRef.current = true;
+    const fromUrl = days.find((d) => d.dayNumber === pendingDayRef.current);
+    pendingDayRef.current = null;
+    const today = todayIso();
+    const pick =
+      fromUrl ??
+      days.find((d) => schedule.some((entry) => entry.dayId === d.id)) ??
+      days.find((d) => d.date != null && d.date >= today) ??
+      days[0];
+    setSelectedDayId(pick.id);
+  }, [view, days, schedule, scheduleLoading, selectedDayId]);
+
+  const selectedDay = days.find((d) => d.id === selectedDayId);
+  const activeDay = view === "itinerary" ? selectedDay : undefined;
+
   useEffect(() => {
     updateQuery((params) => {
       params.set("trip", String(tripId));
       params.set("tab", view);
+      if (activeDay) params.set("day", String(activeDay.dayNumber));
+      else params.delete("day");
     });
-  }, [tripId, view]);
+  }, [tripId, view, activeDay]);
 
   const listKey = { tripId };
   const patchAttraction = (id: number, patch: Partial<Attraction>) =>
@@ -283,9 +314,10 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
     return labels;
   }, [days, schedule]);
 
+  const activeDayId = activeDay?.id;
   const selectedDayAttractions = useMemo(
-    () => (selectedDayId ? stopsForDay(selectedDayId, schedule, attractions).map((s) => s.attraction) : []),
-    [selectedDayId, schedule, attractions]
+    () => (activeDayId ? stopsForDay(activeDayId, schedule, attractions).map((s) => s.attraction) : []),
+    [activeDayId, schedule, attractions]
   );
   const waypoints = useMemo(
     () =>
@@ -296,7 +328,6 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
   );
   const { data: directions } = trpc.itinerary.getDirections.useQuery({ waypoints }, { enabled: waypoints.length > 1 });
   const route = waypoints.length > 1 ? directions : null;
-  const selectedDay = days.find((d) => d.id === selectedDayId);
 
   const handleMarkerClick = useCallback((attraction: Attraction) => {
     setSelectedAttractionId(attraction.id);
@@ -390,6 +421,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
                 onSelectDay={setSelectedDayId}
                 tripId={tripId}
                 route={route}
+                loading={daysLoading || scheduleLoading || attractionsLoading}
               />
             )}
             {view === "accommodations" && (
@@ -397,6 +429,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
                 tripId={tripId}
                 days={days}
                 attractions={attractions}
+                loading={daysLoading || attractionsLoading}
                 selectedAttractionId={selectedAttractionId}
                 onSelect={setSelectedAttractionId}
                 onAdd={() => setAddKind("accommodation")}
@@ -414,7 +447,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
               attractions={attractions}
               selectedAttractionId={selectedAttractionId}
               selectedDayAttractions={selectedDayAttractions}
-              selectedDayAccommodationId={selectedDay?.accommodationId}
+              selectedDayAccommodationId={activeDay?.accommodationId}
               directionsPolyline={route?.polyline}
               onAttractionClick={handleMarkerClick}
             />
@@ -430,9 +463,9 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
             {sidebarOpen ? <ChevronLeft /> : <ChevronRight />}
           </Button>
 
-          {selectedDay && (
+          {activeDay && (
             <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-4 border-2 border-ink bg-paper-2 py-1 pr-1 pl-4 text-sm shadow-card">
-              <span className="font-semibold">{selectedDay.label || `Dia ${selectedDay.dayNumber}`}</span>
+              <span className="font-semibold">{activeDay.label || `Dia ${activeDay.dayNumber}`}</span>
               <span className="whitespace-nowrap text-ink-2">{pluralize(selectedDayAttractions.length, "parada", "paradas")}</span>
               {route && <span className="whitespace-nowrap text-ink-2 tabular-nums">{formatDistance(route.distanceMeters)}</span>}
               <Button variant="ghost" size="icon-sm" aria-label="Fechar rota do dia" onClick={() => setSelectedDayId(null)}>

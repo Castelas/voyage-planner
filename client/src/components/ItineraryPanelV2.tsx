@@ -40,6 +40,7 @@ interface ItineraryPanelV2Props {
   onSelectDay: (dayId: number | null) => void;
   tripId: number;
   route?: { distanceMeters: number; durationSeconds: number } | null;
+  loading?: boolean;
 }
 
 export function ItineraryPanelV2({
@@ -50,6 +51,7 @@ export function ItineraryPanelV2({
   onSelectDay,
   tripId,
   route,
+  loading = false,
 }: ItineraryPanelV2Props) {
   const [newStopTime, setNewStopTime] = useState<Record<number, string>>({});
   const utils = trpc.useUtils();
@@ -76,6 +78,16 @@ export function ItineraryPanelV2({
     const day = days.find((d) => d.id === dayId);
     return day ? day.label || `Dia ${day.dayNumber}` : "";
   };
+
+  if (loading) {
+    return (
+      <div className="space-y-px border-b border-rule">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-16 bg-paper-2 motion-safe:animate-pulse" />
+        ))}
+      </div>
+    );
+  }
 
   if (days.length === 0) {
     return <p className="px-4 py-10 text-ink-2">Nenhum dia nesta viagem.</p>;
@@ -139,7 +151,7 @@ export function ItineraryPanelV2({
                           <span>{pinGlyph(stop.attraction, i + 1)}</span>
                         </span>
                         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{stop.attraction.name}</span>
-                        <input
+                        <Input
                           type="time"
                           aria-label={`Horário de ${stop.attraction.name}`}
                           defaultValue={stop.time ?? ""}
@@ -148,7 +160,7 @@ export function ItineraryPanelV2({
                             if ((time ?? null) === stop.time) return;
                             assignMutation.mutate({ attractionId: stop.attraction.id, dayId: day.id, time });
                           }}
-                          className="h-8 w-[5.5rem] border border-transparent bg-transparent px-1 text-sm tabular-nums text-ink-2 outline-2 -outline-offset-3 outline-transparent hover:border-input focus-visible:outline-focus [&::-webkit-calendar-picker-indicator]:hidden"
+                          className="h-8 w-[5.5rem] px-1.5 tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
                         />
                         <Button
                           variant="ghost"

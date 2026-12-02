@@ -98,7 +98,7 @@ export function BudgetPanel({ trip }: { trip: Trip }) {
                         <span className="small-print w-10 text-right tabular-nums">{Math.round(share * 100)}%</span>
                       </div>
                       <div className="mt-1.5 h-1.5 bg-paper-3">
-                        <div className="h-full bg-signal" style={{ width: `${Math.max(share * 100, 1)}%` }} />
+                        <div className="h-full bg-ink" style={{ width: `${Math.max(share * 100, 1)}%` }} />
                       </div>
                     </li>
                   </TooltipTrigger>
@@ -155,6 +155,8 @@ function BudgetSummary({
   const scale = budget ? Math.max(budget, totals.total) : 0;
   const remaining = budget != null ? budget - totals.total : null;
   const status = remaining == null ? null : remaining < 0 ? "over" : budget && totals.total / budget >= 0.9 ? "near" : "ok";
+  const paidFill = status === "over" ? "bg-error-on-ink" : status === "near" ? "bg-gold" : "bg-on-ink";
+  const plannedFill = status === "over" ? "bg-error-on-ink" : status === "near" ? "bg-gold-2" : "bg-on-ink-2";
 
   return (
     <section className="band-ink grain px-4 py-5">
@@ -179,18 +181,8 @@ function BudgetSummary({
             aria-valuemax={budget}
             aria-valuenow={totals.total}
           >
-            {totals.paid > 0 && (
-              <div
-                className={cn(status === "over" ? "bg-error-on-ink" : status === "near" ? "bg-gold" : "bg-on-ink")}
-                style={{ width: `${(totals.paid / scale) * 100}%` }}
-              />
-            )}
-            {totals.planned > 0 && (
-              <div
-                className={cn(status === "over" ? "bg-error-on-ink" : status === "near" ? "bg-gold-2" : "bg-on-ink-2")}
-                style={{ width: `${(totals.planned / scale) * 100}%` }}
-              />
-            )}
+            {totals.paid > 0 && <div className={paidFill} style={{ width: `${(totals.paid / scale) * 100}%` }} />}
+            {totals.planned > 0 && <div className={plannedFill} style={{ width: `${(totals.planned / scale) * 100}%` }} />}
           </div>
           <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold">
             {status === "over" ? (
@@ -219,11 +211,17 @@ function BudgetSummary({
 
       <dl className="mt-5 grid grid-cols-3 divide-x divide-rule-on-ink border-t border-rule-on-ink pt-3">
         <div className="pr-3">
-          <dt className="text-xs text-on-ink-2">Pago</dt>
+          <dt className="text-xs text-on-ink-2">
+            Pago
+            {budget != null && <span className={cn("mt-1 block h-[3px] w-6", paidFill)} aria-hidden="true" />}
+          </dt>
           <dd className="mt-0.5 font-semibold tabular-nums">{money(totals.paid)}</dd>
         </div>
         <div className="px-3">
-          <dt className="text-xs text-on-ink-2">Previsto</dt>
+          <dt className="text-xs text-on-ink-2">
+            Previsto
+            {budget != null && <span className={cn("mt-1 block h-[3px] w-6", plannedFill)} aria-hidden="true" />}
+          </dt>
           <dd className="mt-0.5 font-semibold tabular-nums">{money(totals.planned)}</dd>
         </div>
         <div className="pl-3">
@@ -342,9 +340,9 @@ function AddExpenseForm({ tripId, currency, onAdded }: { tripId: number; currenc
         />
         <MoneyInput aria-label="Valor" currency={currency} value={amount} onChange={setAmount} placeholder="0,00" className="w-32" />
       </div>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex items-center gap-4">
         <Select value={category} onValueChange={(v) => setCategory(v as ExpenseCategory)}>
-          <SelectTrigger aria-label="Categoria" className="w-[9.5rem]">
+          <SelectTrigger aria-label="Categoria" className="min-w-0 flex-1">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -355,14 +353,14 @@ function AddExpenseForm({ tripId, currency, onAdded }: { tripId: number; currenc
             ))}
           </SelectContent>
         </Select>
-        <label className="flex items-center gap-2 text-sm font-semibold text-ink-2">
+        <label className="flex shrink-0 items-center gap-2 text-sm font-semibold text-ink-2">
           <Switch checked={isPaid} onCheckedChange={setIsPaid} aria-label="Já pago" />
           Pago
         </label>
-        <Button type="submit" className="ml-auto" disabled={addMutation.isPending}>
-          Adicionar
-        </Button>
       </div>
+      <Button type="submit" className="w-full" disabled={addMutation.isPending}>
+        Adicionar
+      </Button>
     </form>
   );
 }
@@ -447,30 +445,31 @@ function ExpenseRow({ expense, currency, onChanged }: { expense: Expense; curren
   }
 
   return (
-    <li className="flex items-center gap-3 px-4 py-2.5 transition-colors duration-(--dur-micro) hover:bg-paper-2">
-      <button type="button" onClick={startEditing} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={`Editar ${expense.title}`}>
-        <meta.icon className="size-4 shrink-0 text-ink-3" aria-hidden="true" />
+    <li className="flex items-start gap-3 px-4 py-2.5 transition-colors duration-(--dur-micro) hover:bg-paper-2">
+      <button type="button" onClick={startEditing} className="flex min-w-0 flex-1 items-start gap-3 text-left" aria-label={`Editar ${expense.title}`}>
+        <meta.icon className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden="true" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold">{expense.title}</span>
+          <span className="line-clamp-2 text-sm font-semibold">{expense.title}</span>
           <span className="small-print">{meta.label}</span>
         </span>
-        <span className="text-sm font-semibold tabular-nums">{formatMoney(expense.amount, currency)}</span>
       </button>
-      <Button
-        variant={expense.isPaid ? "ghost" : "outline"}
-        size="sm"
-        aria-pressed={expense.isPaid}
-        className="w-[6.5rem]"
-        onClick={() => updateMutation.mutate({ id: expense.id, isPaid: !expense.isPaid })}
-      >
-        {expense.isPaid ? (
-          <>
-            <Check className="text-confirmed" /> Pago
-          </>
-        ) : (
-          "Previsto"
-        )}
-      </Button>
+      <div className="flex shrink-0 flex-col items-end gap-1">
+        <span className="text-sm font-semibold tabular-nums">{formatMoney(expense.amount, currency)}</span>
+        <Button
+          variant={expense.isPaid ? "ghost" : "outline"}
+          size="sm"
+          aria-pressed={expense.isPaid}
+          onClick={() => updateMutation.mutate({ id: expense.id, isPaid: !expense.isPaid })}
+        >
+          {expense.isPaid ? (
+            <>
+              <Check className="text-confirmed" /> Pago
+            </>
+          ) : (
+            "Marcar pago"
+          )}
+        </Button>
+      </div>
     </li>
   );
 }

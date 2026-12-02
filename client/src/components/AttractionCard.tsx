@@ -53,7 +53,7 @@ export function AttractionCard({
           <span>{pinGlyph(attraction)}</span>
         </span>
         <span className="min-w-0">
-          <span className="block truncate font-semibold text-ink">{attraction.name}</span>
+          <span className="line-clamp-2 font-semibold text-ink">{attraction.name}</span>
           {attraction.address && <span className="block truncate text-sm text-ink-3">{attraction.address}</span>}
           {(dayLabel || attraction.rating != null) && (
             <span className="small-print mt-1 flex gap-3">
@@ -69,7 +69,7 @@ export function AttractionCard({
           (isConfirmed ? (
             <Button variant="ghost" size="sm" onClick={onToggleStatus} title="Voltar para ideia">
               <Check className="text-confirmed" />
-              Confirmada
+              <span className="max-sm:sr-only">Confirmada</span>
             </Button>
           ) : (
             <Button variant="outline" size="sm" onClick={onToggleStatus}>

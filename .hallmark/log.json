@@ -1,0 +1,30 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "solstice",
+  "axes": "light/high-contrast-serif/warm",
+  "hero": "none (app screen)",
+  "nav": "plum top bar with the trip facts, text tabs",
+  "footer": "none (app screen)",
+  "imagery": "none (app screen); the product is the map",
+  "photos": [],
+  "entry": "the trip workspace: tab panel beside the map",
+  "fingerprint": "app screen · plum bar · text tabs · ruled rows · map right · square wells",
+  "sections": [
+   "Atrações",
+   "Roteiro",
+   "Hotéis",
+   "Orçamento",
+   "Mala"
+  ],
+  "signature": "the day route: numbered stops that match numbered pins on the map",
+  "waived": [
+   "39b"
+  ],
+  "prompt": "planejador de viagem em grupo: lugares no mapa, roteiro por dia, orçamento e mala; roxo escuro fosco",
+  "date": "2026-12-02"
+ }
+]

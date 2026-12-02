@@ -15,6 +15,7 @@ interface AccommodationsPanelProps {
   tripId: number;
   days: Day[];
   attractions: Attraction[];
+  loading?: boolean;
   selectedAttractionId: number | null;
   onSelect: (id: number) => void;
   onAdd: () => void;
@@ -26,6 +27,7 @@ export function AccommodationsPanel({
   tripId,
   days,
   attractions,
+  loading = false,
   selectedAttractionId,
   onSelect,
   onAdd,
@@ -49,19 +51,22 @@ export function AccommodationsPanel({
 
   return (
     <div className="pb-6">
-      <div className="flex items-end justify-between gap-4 px-4 pt-5 pb-3">
-        <div>
-          <h2>Hotéis</h2>
-          <p className="small-print mt-1">
-            {coveredDays} de {pluralize(days.length, "dia", "dias")} com hotel
-          </p>
-        </div>
+      <div className="flex items-center justify-between gap-4 px-4 pt-4 pb-3">
+        <p className="text-sm text-ink-2">
+          {loading ? "" : `${coveredDays} de ${pluralize(days.length, "dia", "dias")} com hotel`}
+        </p>
         <Button onClick={onAdd}>
           <Plus /> Adicionar
         </Button>
       </div>
 
-      {accommodations.length === 0 ? (
+      {loading ? (
+        <div className="space-y-px border-y border-rule">
+          {[0, 1].map((i) => (
+            <div key={i} className="h-16 bg-paper-2 motion-safe:animate-pulse" />
+          ))}
+        </div>
+      ) : accommodations.length === 0 ? (
         <p className="border-y border-rule px-4 py-6 text-ink-2">Nenhum hotel ainda.</p>
       ) : (
         <ul className="divide-y divide-rule border-y border-rule">
@@ -78,7 +83,7 @@ export function AccommodationsPanel({
         </ul>
       )}
 
-      {days.length > 0 && (
+      {!loading && days.length > 0 && (
         <section className="mt-8">
           <h2 className="px-4 pb-3">Dia a dia</h2>
           <ul className="divide-y divide-rule border-y border-rule">
@@ -148,25 +153,28 @@ function AccommodationRow({
         isSelected && "bg-paper-2"
       )}
     >
-      <button type="button" onClick={onSelect} aria-pressed={isSelected} className="flex min-w-0 flex-1 items-start gap-3 text-left">
-        <span className="pin pin--sm pin--lodging mt-1" aria-hidden="true">
-          <span>H</span>
-        </span>
-        <span className="min-w-0">
-          <span className="block truncate font-semibold text-ink">{accommodation.name}</span>
+      <span className="pin pin--sm pin--lodging mt-1" aria-hidden="true">
+        <span>H</span>
+      </span>
+      <div className="min-w-0 flex-1">
+        <button type="button" onClick={onSelect} aria-pressed={isSelected} className="block w-full text-left">
+          <span className="line-clamp-2 font-semibold text-ink">{accommodation.name}</span>
           {accommodation.address && <span className="block truncate text-sm text-ink-3">{accommodation.address}</span>}
-          <span className="small-print mt-1 block">{days > 0 ? pluralize(days, "dia", "dias") : "Nenhum dia"}</span>
-        </span>
-      </button>
-      <div className="flex shrink-0 items-center gap-1">
-        {accommodation.phoneNumber && (
-          <Button asChild variant="link" size="sm">
-            <a href={`tel:${accommodation.phoneNumber.replace(/\s/g, "")}`}>
-              <Phone aria-hidden="true" />
+        </button>
+        <p className="small-print mt-1 flex flex-wrap items-center gap-x-3">
+          <span>{days > 0 ? pluralize(days, "dia", "dias") : "Nenhum dia"}</span>
+          {accommodation.phoneNumber && (
+            <a
+              href={`tel:${accommodation.phoneNumber.replace(/\s/g, "")}`}
+              className="inline-flex items-center gap-1 underline decoration-1 underline-offset-2 hover:text-ink"
+            >
+              <Phone className="size-3" aria-hidden="true" />
               {accommodation.phoneNumber}
             </a>
-          </Button>
-        )}
+          )}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
         {confirming ? (
           <Button variant="destructive" size="sm" onClick={onDelete}>
             Remover

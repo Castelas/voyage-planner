@@ -135,18 +135,13 @@ export function PackingPanel({ tripId }: { tripId: number }) {
 
   return (
     <div className="pb-6">
-      <div className="px-4 pt-5 pb-4">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2>Mala</h2>
-          {items.length > 0 && (
-            <span className="text-sm font-semibold tabular-nums text-ink-2">
-              {allPacked ? "Tudo na mala" : `${packedCount} de ${items.length} na mala`}
-            </span>
-          )}
-        </div>
-        {items.length > 0 && (
+      {items.length > 0 && (
+        <div className="px-4 pt-4">
+          <p className="text-sm font-semibold tabular-nums text-ink-2">
+            {allPacked ? "Tudo na mala" : `${packedCount} de ${items.length} na mala`}
+          </p>
           <div
-            className="mt-3 h-1.5 bg-paper-3"
+            className="mt-2 h-1.5 bg-paper-3"
             role="meter"
             aria-label="Itens na mala"
             aria-valuemin={0}
@@ -154,14 +149,14 @@ export function PackingPanel({ tripId }: { tripId: number }) {
             aria-valuenow={packedCount}
           >
             <div
-              className={cn("h-full", allPacked ? "bg-confirmed" : "bg-signal")}
+              className={cn("h-full", allPacked ? "bg-confirmed" : "bg-ink")}
               style={{ width: `${(packedCount / items.length) * 100}%` }}
             />
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      <form onSubmit={addCustom} className="flex gap-2 px-4 pb-4">
+      <form onSubmit={addCustom} className="flex gap-2 px-4 pt-4 pb-4">
         <Input
           aria-label="Novo item"
           placeholder="Novo item"
@@ -210,7 +205,7 @@ export function PackingPanel({ tripId }: { tripId: number }) {
           return (
             <section key={category} className="pt-2">
               <div className="flex items-baseline justify-between px-4 py-2">
-                <h3 className="font-sans text-sm font-semibold">{CATEGORY_LABELS[category]}</h3>
+                <h2 className="font-sans text-sm font-semibold">{CATEGORY_LABELS[category]}</h2>
                 <span className="small-print tabular-nums">
                   {groupPacked}/{groupItems.length}
                 </span>
