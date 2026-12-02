@@ -17,80 +17,75 @@ interface SiciliaMapProps {
   className?: string;
 }
 
-export const MARKER_COLORS = {
-  idea: "#f59e0b",
-  confirmed: "#10b981",
-  accommodation: "#3b82f6",
-  selected: "#7c3aed",
-} as const;
-
 const DEFAULT_CENTER = { lat: 37.6, lng: 14.0 };
 
-function escapeHtml(value: string) {
-  return value.replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!
-  );
+export function pinTone(attraction: Pick<Attraction, "type" | "status">, isSelected = false) {
+  if (isSelected) return "pin--selected";
+  if (attraction.type === "accommodation") return "pin--lodging";
+  return attraction.status === "confirmed" ? "pin--confirmed" : "pin--idea";
 }
 
-function markerColor(attraction: Attraction, isSelected: boolean) {
-  if (isSelected) return MARKER_COLORS.selected;
-  if (attraction.type === "accommodation") return MARKER_COLORS.accommodation;
-  return attraction.status === "confirmed" ? MARKER_COLORS.confirmed : MARKER_COLORS.idea;
-}
-
-function markerGlyph(attraction: Attraction, stopNumber?: number) {
+export function pinGlyph(attraction: Pick<Attraction, "type" | "status">, stopNumber?: number) {
   if (stopNumber) return String(stopNumber);
   if (attraction.type === "accommodation") return "H";
   return attraction.status === "confirmed" ? "✓" : "★";
+}
+
+// Google Maps takes the route colour as a string it can paint, so the token is converted from OKLCH.
+function tokenAsHex(name: string) {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const m = /oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)/i.exec(value);
+  if (!m) return value;
+  const L = m[2] ? Number(m[1]) / 100 : Number(m[1]);
+  const C = Number(m[3]);
+  const h = (Number(m[4]) * Math.PI) / 180;
+  const a = C * Math.cos(h);
+  const b = C * Math.sin(h);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const channel = (x: number) => {
+    const v = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055;
+    return Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0");
+  };
+  return `#${channel(4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s)}${channel(
+    -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s
+  )}${channel(-0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s)}`;
+}
+
+function element(tag: string, className: string, text?: string) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
 }
 
 function createMarkerContent(
   attraction: Attraction,
   { isSelected, stopNumber, dimmed }: { isSelected: boolean; stopNumber?: number; dimmed: boolean }
 ) {
-  const color = markerColor(attraction, isSelected);
-  const scale = isSelected ? 1.25 : stopNumber ? 1.1 : 1;
-  const div = document.createElement("div");
-  div.innerHTML = `
-    <div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;
-      transform:scale(${scale});transform-origin:bottom center;transition:transform .2s,opacity .2s;
-      opacity:${dimmed ? 0.4 : 1};">
-      <div style="width:34px;height:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);
-        background:${color};border:2.5px solid #fff;box-shadow:0 6px 14px -4px rgba(46,16,101,.45);
-        display:flex;align-items:center;justify-content:center;">
-        <div style="transform:rotate(45deg);color:#fff;font:700 14px 'Plus Jakarta Sans',Inter,sans-serif;">
-          ${markerGlyph(attraction, stopNumber)}
-        </div>
-      </div>
-    </div>`;
-  return div;
+  const marker = element(
+    "div",
+    ["marker", isSelected || stopNumber ? "marker--focus" : "", dimmed ? "marker--dim" : ""].join(" ").trim()
+  );
+  const pin = element("div", `pin ${pinTone(attraction, isSelected)}`);
+  pin.appendChild(element("span", "", pinGlyph(attraction, stopNumber)));
+  marker.appendChild(pin);
+  return marker;
 }
 
-function infoWindowHtml(attraction: Attraction) {
+function infoWindowContent(attraction: Attraction) {
+  const root = element("div", "iw");
+  root.appendChild(element("div", "iw-name", attraction.name));
   const status =
-    attraction.type === "accommodation"
-      ? { label: "Alojamento", color: MARKER_COLORS.accommodation }
-      : attraction.status === "confirmed"
-        ? { label: "Confirmada", color: MARKER_COLORS.confirmed }
-        : { label: "Ideia", color: MARKER_COLORS.idea };
-  const description = attraction.description
-    ? escapeHtml(
-        attraction.description.length > 110
-          ? `${attraction.description.slice(0, 110)}…`
-          : attraction.description
-      )
-    : "";
-  return `
-    <div style="font-family:Inter,sans-serif;padding:4px 2px;max-width:230px;color:#2e1065;">
-      <div style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#6b6380;margin-bottom:4px;">
-        <span style="width:8px;height:8px;border-radius:999px;background:${status.color}"></span>${status.label}
-      </div>
-      <div style="font:700 15px 'Plus Jakarta Sans',Inter,sans-serif;margin-bottom:4px;">${escapeHtml(attraction.name)}</div>
-      ${attraction.address ? `<div style="font-size:12px;color:#6b6380;margin-bottom:4px;">${escapeHtml(attraction.address)}</div>` : ""}
-      ${attraction.rating ? `<div style="font-size:12px;color:#b45309;font-weight:600;">★ ${attraction.rating.toFixed(1)}</div>` : ""}
-      ${description ? `<div style="font-size:12px;color:#3f3a4f;margin-top:6px;">${description}</div>` : ""}
-    </div>`;
+    attraction.type === "accommodation" ? "Hotel" : attraction.status === "confirmed" ? "Confirmada" : "Ideia";
+  root.appendChild(element("div", "iw-meta", attraction.rating ? `${status}, ★ ${attraction.rating.toFixed(1)}` : status));
+  if (attraction.address) root.appendChild(element("div", "iw-meta", attraction.address));
+  if (attraction.description) {
+    const text = attraction.description.length > 110 ? `${attraction.description.slice(0, 110)}…` : attraction.description;
+    root.appendChild(element("p", "iw-desc", text));
+  }
+  return root;
 }
 
 export function SiciliaMap({
@@ -151,12 +146,13 @@ export function SiciliaMap({
         dimmed: hasDayFocus && !stopNumber && !isSelected && !isDayHotel,
       });
       const position = { lat: attraction.lat, lng: attraction.lng };
+      const zIndex = isSelected || stopNumber ? 10 : 1;
       const existing = markersRef.current.get(attraction.id);
 
       if (existing) {
         existing.content = content;
         existing.position = position;
-        existing.zIndex = isSelected || stopNumber ? 10 : 1;
+        existing.zIndex = zIndex;
         return;
       }
 
@@ -165,7 +161,7 @@ export function SiciliaMap({
         position,
         title: attraction.name,
         content,
-        zIndex: isSelected || stopNumber ? 10 : 1,
+        zIndex,
       });
       marker.addListener("click", () => {
         const latest = latestRef.current.attractions.find((a) => a.id === attraction.id);
@@ -174,7 +170,7 @@ export function SiciliaMap({
         if (!infoWindowRef.current) {
           infoWindowRef.current = new window.google!.maps.InfoWindow();
         }
-        infoWindowRef.current.setContent(infoWindowHtml(latest));
+        infoWindowRef.current.setContent(infoWindowContent(latest));
         infoWindowRef.current.open({ map: mapRef.current, anchor: marker });
       });
       markersRef.current.set(attraction.id, marker);
@@ -197,8 +193,8 @@ export function SiciliaMap({
     polylineRef.current = new window.google.maps.Polyline({
       path,
       geodesic: true,
-      strokeColor: MARKER_COLORS.selected,
-      strokeOpacity: 0.85,
+      strokeColor: tokenAsHex("--color-signal"),
+      strokeOpacity: 0.9,
       strokeWeight: 5,
       map,
     });
@@ -243,11 +239,6 @@ export function SiciliaMap({
   }, []);
 
   return (
-    <MapView
-      className={className}
-      initialCenter={DEFAULT_CENTER}
-      initialZoom={8}
-      onMapReady={handleMapReady}
-    />
+    <MapView className={className} initialCenter={DEFAULT_CENTER} initialZoom={8} onMapReady={handleMapReady} />
   );
 }

@@ -3,9 +3,9 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Stepper } from "@/components/Stepper";
-import { ArrowLeft, ArrowRight, CalendarDays, Loader2, MapPin, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatDateRange } from "@/lib/format";
@@ -16,11 +16,7 @@ interface TripWizardProps {
   onTripCreated: (tripId: number) => void;
 }
 
-const STEPS = [
-  { title: "Para onde vamos?", subtitle: "Escolha o destino e dê um nome à viagem.", icon: MapPin },
-  { title: "Quando?", subtitle: "Com a data, cada dia do roteiro ganha o seu dia da semana.", icon: CalendarDays },
-  { title: "Quem vai?", subtitle: "Usamos isso para dividir o orçamento por pessoa.", icon: Users },
-] as const;
+const STEPS = ["Para onde?", "Quando?", "Quem vai?"] as const;
 
 function addDays(iso: string, days: number) {
   const [y, m, d] = iso.split("-").map(Number);
@@ -40,7 +36,6 @@ export function TripWizard({ open, onOpenChange, onTripCreated }: TripWizardProp
   const createTripMutation = trpc.trips.create.useMutation({
     onSuccess: (trip) => {
       if (!trip?.id) return;
-      toast.success("Viagem criada!", { description: "Agora é só adicionar os lugares que você quer conhecer." });
       handleClose();
       onTripCreated(trip.id);
     },
@@ -63,7 +58,7 @@ export function TripWizard({ open, onOpenChange, onTripCreated }: TripWizardProp
   const next = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canAdvance) {
-      toast.error("Conte para onde você vai");
+      toast.error("Falta o destino.");
       return;
     }
     if (step < STEPS.length - 1) {
@@ -80,123 +75,86 @@ export function TripWizard({ open, onOpenChange, onTripCreated }: TripWizardProp
     });
   };
 
-  const current = STEPS[step];
   const range = startDate ? formatDateRange(startDate, addDays(startDate, numDays - 1)) : null;
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && handleClose()}>
-      <DialogContent showCloseButton={false} className="max-w-md overflow-hidden rounded-3xl p-0">
-        <div className="relative overflow-hidden bg-gradient-to-br from-violet-600 via-purple-600 to-fuchsia-500 px-6 pb-6 pt-7 text-white">
-          <div className="bg-dots absolute inset-0 opacity-50" />
-          <div className="relative">
-            <div className="mb-5 flex items-center gap-2">
-              {STEPS.map((s, i) => (
-                <div key={s.title} className="flex flex-1 items-center gap-2">
-                  <span
-                    className={cn(
-                      "grid size-8 shrink-0 place-items-center rounded-full transition-all",
-                      i <= step ? "bg-white text-violet-700" : "bg-white/20 text-white/70"
-                    )}
-                  >
-                    <s.icon className="size-4" />
-                  </span>
-                  {i < STEPS.length - 1 && (
-                    <span className={cn("h-0.5 flex-1 rounded-full", i < step ? "bg-white" : "bg-white/25")} />
-                  )}
-                </div>
-              ))}
-            </div>
-            <DialogHeader className="text-left">
-              <DialogTitle className="font-display text-2xl font-extrabold">{current.title}</DialogTitle>
-              <DialogDescription className="text-white/80">{current.subtitle}</DialogDescription>
-            </DialogHeader>
+      <DialogContent showCloseButton={false} className="max-w-md gap-0 p-0" aria-describedby={undefined}>
+        <div className="band-ink grain px-6 pt-5 pb-6">
+          <div className="flex gap-1.5" aria-hidden="true">
+            {STEPS.map((label, i) => (
+              <span key={label} className={cn("h-1 flex-1", i <= step ? "bg-on-ink" : "bg-rule-on-ink")} />
+            ))}
           </div>
+          <p className="visually-hidden">
+            Passo {step + 1} de {STEPS.length}
+          </p>
+          <DialogHeader className="mt-5 text-left">
+            <DialogTitle className="text-2xl text-on-ink">{STEPS[step]}</DialogTitle>
+          </DialogHeader>
         </div>
 
-        <form onSubmit={next} className="space-y-5 px-6 pb-6">
-          <div key={step} className="space-y-4 animate-in fade-in slide-in-from-right-2">
-            {step === 0 && (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="trip-location">Destino</Label>
-                  <div className="relative">
-                    <MapPin className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-primary" />
-                    <Input
-                      id="trip-location"
-                      autoFocus
-                      placeholder="Ex: Sicília, Itália"
-                      value={location}
-                      onChange={(e) => setLocation(e.target.value)}
-                      className="h-11 rounded-xl pl-9"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="trip-name">Nome da viagem</Label>
-                  <Input
-                    id="trip-name"
-                    placeholder={location.trim() ? `Ex: Férias em ${location.split(",")[0]}` : "Ex: Férias de verão"}
-                    value={tripName}
-                    onChange={(e) => setTripName(e.target.value)}
-                    className="h-11 rounded-xl"
-                  />
-                  <p className="text-xs text-muted-foreground">Se deixar em branco, usamos o destino.</p>
-                </div>
-              </>
-            )}
+        <form onSubmit={next} className="space-y-6 p-6">
+          {step === 0 && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="trip-location">Destino</Label>
+                <Input
+                  id="trip-location"
+                  autoFocus
+                  placeholder="Sicília, Itália"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="trip-name">Nome da viagem</Label>
+                <Input
+                  id="trip-name"
+                  placeholder={location.trim() ? `Férias em ${location.split(",")[0]}` : "Férias de verão"}
+                  value={tripName}
+                  onChange={(e) => setTripName(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
 
-            {step === 1 && (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="trip-start">Data de ida</Label>
-                  <Input
-                    id="trip-start"
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="h-11 rounded-xl"
-                  />
+          {step === 1 && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="trip-start">Data de ida</Label>
+                <Input id="trip-start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <span className="text-sm font-semibold text-ink-2">Dias</span>
+                  {range && <p className="small-print mt-0.5">{range}</p>}
                 </div>
-                <div className="flex items-center justify-between gap-4 rounded-2xl bg-secondary/70 p-4">
-                  <div>
-                    <Label>Quantos dias?</Label>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{range ?? "Datas podem ficar para depois"}</p>
-                  </div>
-                  <Stepper value={numDays} min={1} max={30} onChange={setNumDays} label="dias" />
-                </div>
-              </>
-            )}
+                <Stepper value={numDays} min={1} max={30} onChange={setNumDays} label="dias" />
+              </div>
+            </div>
+          )}
 
-            {step === 2 && (
-              <>
-                <div className="flex items-center justify-between gap-4 rounded-2xl bg-secondary/70 p-4">
-                  <div>
-                    <Label>Viajantes</Label>
-                    <p className="mt-0.5 text-xs text-muted-foreground">Contando com você</p>
-                  </div>
-                  <Stepper value={travelers} min={1} max={20} onChange={setTravelers} label="viajantes" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="trip-description">Uma frase sobre a viagem (opcional)</Label>
-                  <Input
-                    id="trip-description"
-                    placeholder="Ex: Praias, cannoli e vulcões"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className="h-11 rounded-xl"
-                  />
-                </div>
-              </>
-            )}
-          </div>
+          {step === 2 && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-sm font-semibold text-ink-2">Viajantes</span>
+                <Stepper value={travelers} min={1} max={20} onChange={setTravelers} label="viajantes" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="trip-description">Descrição (opcional)</Label>
+                <Input
+                  id="trip-description"
+                  placeholder="Praias, cannoli e vulcões"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="flex gap-3">
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11 flex-1 rounded-xl"
-              onClick={() => (step === 0 ? handleClose() : setStep(step - 1))}
-            >
+            <Button variant="outline" className="flex-1" onClick={() => (step === 0 ? handleClose() : setStep(step - 1))}>
               {step === 0 ? (
                 "Cancelar"
               ) : (
@@ -205,9 +163,9 @@ export function TripWizard({ open, onOpenChange, onTripCreated }: TripWizardProp
                 </>
               )}
             </Button>
-            <Button type="submit" className="h-11 flex-1 rounded-xl" disabled={createTripMutation.isPending}>
+            <Button type="submit" className="flex-1" disabled={createTripMutation.isPending}>
               {createTripMutation.isPending ? (
-                <Loader2 className="animate-spin" />
+                <Loader2 className="motion-safe:animate-spin" />
               ) : step < STEPS.length - 1 ? (
                 <>
                   Próximo <ArrowRight />

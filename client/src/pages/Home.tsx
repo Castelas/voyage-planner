@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
-import { SiciliaMap, MARKER_COLORS } from "@/components/SiciliaMap";
+import { SiciliaMap } from "@/components/SiciliaMap";
 import { ItineraryPanelV2, stopsForDay } from "@/components/ItineraryPanelV2";
 import { AccommodationsPanel } from "@/components/AccommodationsPanel";
 import { AddAttractionDialog } from "@/components/AddAttractionDialog";
@@ -9,49 +9,44 @@ import { AttractionCard } from "@/components/AttractionCard";
 import { BudgetPanel } from "@/components/BudgetPanel";
 import { PackingPanel } from "@/components/PackingPanel";
 import { TripSelector } from "@/components/TripSelector";
-import { ProgressRing } from "@/components/ProgressRing";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useIsMobile } from "@/hooks/useMobile";
 import { getLoginUrl } from "@/const";
 import {
   ArrowLeft,
-  ArrowRight,
-  BedDouble,
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Download,
-  Heart,
-  Lightbulb,
   List,
   Loader2,
-  Lock,
   LogIn,
   LogOut,
-  Luggage,
   Map as MapIcon,
-  MapPin,
-  MapPinned,
-  Plane,
   Plus,
-  Route,
   Search,
-  Sun,
-  Wallet,
   X,
-  CheckCircle2,
-  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { formatDateRange, pluralize, tripCountdown, tripGradient } from "@/lib/format";
+import { formatDateRange, formatDistance, pluralize, tripCountdown } from "@/lib/format";
 
 type Attraction = RouterOutputs["attractions"]["listByTrip"][number];
 type Trip = NonNullable<RouterOutputs["trips"]["get"]>;
-type View = "attractions" | "itinerary" | "accommodations" | "budget" | "packing";
 type Filter = "all" | "idea" | "confirmed" | "favorites";
+
+const VIEWS = ["attractions", "itinerary", "accommodations", "budget", "packing"] as const;
+type View = (typeof VIEWS)[number];
+
+const TABS: { id: View; label: string }[] = [
+  { id: "attractions", label: "Atrações" },
+  { id: "itinerary", label: "Roteiro" },
+  { id: "accommodations", label: "Hotéis" },
+  { id: "budget", label: "Orçamento" },
+  { id: "packing", label: "Mala" },
+];
 
 const TRIP_STORAGE_KEY = "selectedTripId";
 
@@ -69,16 +64,40 @@ function storeTripId(tripId: number | null) {
     if (tripId) localStorage.setItem(TRIP_STORAGE_KEY, String(tripId));
     else localStorage.removeItem(TRIP_STORAGE_KEY);
   } catch {
-    // Storage can be unavailable (private mode); the app works without it.
+    // Storage can be unavailable (private mode); the URL still carries the trip.
   }
+}
+
+function updateQuery(update: (params: URLSearchParams) => void) {
+  const params = new URLSearchParams(window.location.search);
+  update(params);
+  const query = params.toString();
+  window.history.replaceState(window.history.state, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+}
+
+function initialTripId() {
+  const fromUrl = Number(new URLSearchParams(window.location.search).get("trip"));
+  return Number.isInteger(fromUrl) && fromUrl > 0 ? fromUrl : readStoredTripId();
+}
+
+function initialView(): View {
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  return (VIEWS as readonly string[]).includes(tab ?? "") ? (tab as View) : "attractions";
 }
 
 export default function HomePage() {
   const { user, loading, logout } = useAuth();
-  const [selectedTripId, setSelectedTripId] = useState<number | null>(readStoredTripId);
+  const [selectedTripId, setSelectedTripId] = useState<number | null>(initialTripId);
 
   const selectTrip = useCallback((tripId: number | null) => {
     storeTripId(tripId);
+    updateQuery((params) => {
+      if (tripId) params.set("trip", String(tripId));
+      else {
+        params.delete("trip");
+        params.delete("tab");
+      }
+    });
     setSelectedTripId(tripId);
   }, []);
 
@@ -87,30 +106,16 @@ export default function HomePage() {
   if (!selectedTripId) {
     return <TripSelector onSelectTrip={selectTrip} onLogout={logout} userName={user.name} />;
   }
-  return (
-    <TripWorkspace key={selectedTripId} tripId={selectedTripId} onExit={() => selectTrip(null)} onLogout={logout} />
-  );
+  return <TripWorkspace key={selectedTripId} tripId={selectedTripId} onExit={() => selectTrip(null)} onLogout={logout} />;
 }
 
 function SplashScreen() {
   return (
-    <div className="grid min-h-dvh place-items-center bg-background">
-      <div className="flex flex-col items-center gap-4">
-        <span className="grid size-16 animate-pulse place-items-center rounded-3xl bg-gradient-to-br from-violet-600 to-fuchsia-500 text-white shadow-xl shadow-violet-500/30">
-          <Plane className="size-8" />
-        </span>
-        <p className="text-sm font-medium text-muted-foreground">Preparando sua viagem…</p>
-      </div>
+    <div className="grid min-h-dvh place-items-center bg-paper">
+      <span className="font-display text-2xl text-ink">Voyage Planner</span>
     </div>
   );
 }
-
-const FEATURES: { icon: LucideIcon; title: string; text: string }[] = [
-  { icon: MapPinned, title: "Mapa interativo", text: "Ideias e confirmadas em cores" },
-  { icon: Route, title: "Roteiro por dia", text: "Paradas, horários e rota" },
-  { icon: Wallet, title: "Orçamento", text: "Total e valor por pessoa" },
-  { icon: Luggage, title: "Mala", text: "Checklist para não esquecer nada" },
-];
 
 function LoginPage() {
   const hasOAuth = !!import.meta.env.VITE_OAUTH_PORTAL_URL;
@@ -132,7 +137,7 @@ function LoginPage() {
         window.location.reload();
         return;
       }
-      setError(res.status === 401 ? "Senha incorreta. Tente de novo." : "Não foi possível entrar agora.");
+      setError(res.status === 401 ? "Senha incorreta." : "Não foi possível entrar agora.");
     } catch {
       setError("Sem conexão com o servidor.");
     }
@@ -140,98 +145,51 @@ function LoginPage() {
   };
 
   return (
-    <div className="grid min-h-dvh bg-background lg:grid-cols-[1.1fr_1fr]">
-      <section className="relative hidden overflow-hidden bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-500 p-12 text-white lg:flex lg:flex-col lg:justify-between">
-        <div className="bg-dots absolute inset-0 opacity-60" />
-        <div className="absolute -right-32 -top-32 size-[28rem] rounded-full bg-fuchsia-300/30 blur-3xl" />
-        <div className="absolute -bottom-40 -left-20 size-[26rem] rounded-full bg-indigo-400/40 blur-3xl" />
-        <div className="relative flex items-center gap-3">
-          <span className="grid size-11 place-items-center rounded-2xl bg-white/15 backdrop-blur">
-            <Plane className="size-6" />
-          </span>
-          <span className="font-display text-xl font-extrabold">Voyage Planner</span>
-        </div>
-        <div className="relative max-w-lg">
-          <h1 className="text-5xl font-extrabold leading-[1.05]">
-            Planeje a viagem.
-            <br />
-            Viva a aventura.
-          </h1>
-          <p className="mt-5 text-lg text-white/80">
-            Os lugares que vocês querem conhecer, o roteiro de cada dia, o orçamento e a mala, tudo no mesmo
-            lugar.
-          </p>
-        </div>
-        <div className="relative grid max-w-lg grid-cols-2 gap-3">
-          {FEATURES.map((f) => (
-            <div key={f.title} className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur">
-              <f.icon className="size-5" />
-              <p className="mt-2 font-display font-bold">{f.title}</p>
-              <p className="text-sm text-white/75">{f.text}</p>
-            </div>
-          ))}
-        </div>
+    <div className="grid min-h-dvh bg-paper md:grid-cols-2">
+      <section className="band-ink grain flex min-h-40 flex-col justify-end p-6 md:p-12">
+        <h1 className="max-w-none text-4xl text-on-ink md:text-6xl">Voyage Planner</h1>
       </section>
-
-      <section className="relative flex items-center justify-center overflow-hidden p-6">
-        <div className="absolute -right-24 -top-24 size-72 rounded-full bg-violet-200/60 blur-3xl lg:hidden" />
-        <div className="absolute -bottom-24 -left-24 size-72 rounded-full bg-fuchsia-200/60 blur-3xl lg:hidden" />
-        <div className="relative w-full max-w-sm">
-          <span className="mb-8 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-violet-600 to-fuchsia-500 text-white shadow-xl shadow-violet-500/30 lg:hidden">
-            <Plane className="size-7" />
-          </span>
-          <h2 className="text-3xl font-extrabold">Bem-vindo de volta</h2>
-          <p className="mt-2 text-muted-foreground">Entre para continuar planejando a próxima viagem.</p>
-
-          {hasOAuth ? (
-            <Button asChild className="mt-8 h-12 w-full rounded-xl text-base">
-              <a href={getLoginUrl()}>
-                <LogIn /> Entrar
-              </a>
+      <section className="flex items-center justify-center p-6">
+        {hasOAuth ? (
+          <Button asChild size="lg" className="w-full max-w-xs">
+            <a href={getLoginUrl()}>
+              <LogIn /> Entrar
+            </a>
+          </Button>
+        ) : (
+          <form onSubmit={handleSimpleLogin} className="w-full max-w-xs space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="password">Senha de acesso</Label>
+              <Input
+                id="password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-invalid={error ? true : undefined}
+                aria-describedby="login-help"
+                required
+              />
+              <p id="login-help" className="min-h-[1lh] text-sm text-error" aria-live="polite">
+                {error}
+              </p>
+            </div>
+            <Button type="submit" disabled={submitting} className="w-full" aria-busy={submitting}>
+              {submitting ? <Loader2 className="motion-safe:animate-spin" /> : "Entrar"}
             </Button>
-          ) : (
-            <form onSubmit={handleSimpleLogin} className="mt-8 space-y-4">
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  type="password"
-                  autoFocus
-                  aria-label="Senha de acesso"
-                  placeholder="Senha de acesso"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  className="h-12 rounded-xl bg-card pl-10 text-base"
-                />
-              </div>
-              {error && <p className="text-sm font-medium text-red-600">{error}</p>}
-              <Button
-                type="submit"
-                disabled={submitting}
-                className="h-12 w-full rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-500 text-base shadow-lg shadow-violet-500/25 hover:opacity-95"
-              >
-                {submitting ? <Loader2 className="animate-spin" /> : <>Entrar <ArrowRight /></>}
-              </Button>
-            </form>
-          )}
-        </div>
+          </form>
+        )}
       </section>
     </div>
   );
 }
 
-const TABS: { id: View; label: string; icon: LucideIcon }[] = [
-  { id: "attractions", label: "Atrações", icon: MapPinned },
-  { id: "itinerary", label: "Roteiro", icon: Route },
-  { id: "accommodations", label: "Hotéis", icon: BedDouble },
-  { id: "budget", label: "Orçamento", icon: Wallet },
-  { id: "packing", label: "Mala", icon: Luggage },
-];
-
 function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: () => void; onLogout: () => void }) {
   const utils = trpc.useUtils();
   const isMobile = useIsMobile();
-  const [view, setView] = useState<View>("attractions");
+  const [view, setView] = useState<View>(initialView);
   const [mobileView, setMobileView] = useState<"panel" | "map">("panel");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [addKind, setAddKind] = useState<"attraction" | "accommodation" | null>(null);
@@ -250,6 +208,13 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
     }
   }, [tripQuery.error, onExit]);
 
+  useEffect(() => {
+    updateQuery((params) => {
+      params.set("trip", String(tripId));
+      params.set("tab", view);
+    });
+  }, [tripId, view]);
+
   const listKey = { tripId };
   const patchAttraction = (id: number, patch: Partial<Attraction>) =>
     utils.attractions.listByTrip.setData(listKey, (old) => old?.map((a) => (a.id === id ? { ...a, ...patch } : a)));
@@ -259,9 +224,6 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
       const previous = utils.attractions.listByTrip.getData(listKey);
       patchAttraction(id, { status });
       return { previous };
-    },
-    onSuccess: (_data, { status }) => {
-      if (status === "confirmed") toast.success("Confirmada! O marcador ficou verde no mapa.");
     },
     onError: (_err, _vars, context) => {
       if (context?.previous) utils.attractions.listByTrip.setData(listKey, context.previous);
@@ -286,7 +248,6 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
     onSuccess: () => {
       utils.attractions.listByTrip.invalidate(listKey);
       utils.itinerary.getSchedule.invalidate(listKey);
-      toast.success("Atração removida");
     },
     onError: () => toast.error("Não foi possível remover"),
   });
@@ -300,7 +261,6 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
       link.download = `Roteiro - ${(tripQuery.data?.name ?? "viagem").replace(/[\\/:*?"<>|]/g, "")}.txt`;
       link.click();
       URL.revokeObjectURL(url);
-      toast.success("Roteiro baixado");
     },
     onError: () => toast.error("Não foi possível exportar o roteiro"),
   });
@@ -334,10 +294,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
         .map((a) => ({ lat: a.lat!, lng: a.lng!, name: a.name })),
     [selectedDayAttractions]
   );
-  const { data: directions } = trpc.itinerary.getDirections.useQuery(
-    { waypoints },
-    { enabled: waypoints.length > 1 }
-  );
+  const { data: directions } = trpc.itinerary.getDirections.useQuery({ waypoints }, { enabled: waypoints.length > 1 });
   const route = waypoints.length > 1 ? directions : null;
   const selectedDay = days.find((d) => d.id === selectedDayId);
 
@@ -348,16 +305,23 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
     );
   }, []);
 
+  const onTabKeyDown = (e: React.KeyboardEvent, index: number) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const next = TABS[(index + (e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length];
+    setView(next.id);
+    document.getElementById(`tab-${next.id}`)?.focus();
+  };
+
   const trip = tripQuery.data;
   if (!trip) return <SplashScreen />;
 
   const showMap = !isMobile || mobileView === "map";
 
   return (
-    <div className="flex h-dvh flex-col bg-background">
+    <div className="flex h-dvh flex-col bg-paper">
       <TripHeader
         trip={trip}
-        stats={stats}
         onExit={onExit}
         onLogout={onLogout}
         onExport={() => exportMutation.mutate({ tripId })}
@@ -367,34 +331,40 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
       <div className="flex min-h-0 flex-1">
         <aside
           className={cn(
-            "min-h-0 w-full flex-col border-r bg-background md:flex md:w-[420px] md:shrink-0",
+            "min-h-0 w-full flex-col border-r border-rule bg-paper md:flex md:w-[440px] md:shrink-0",
             mobileView === "map" ? "hidden" : "flex",
             !sidebarOpen && "md:hidden"
           )}
         >
-          <nav className="border-b bg-background/95 px-3 py-2.5 backdrop-blur">
-            <div className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary p-1">
-              {TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setView(tab.id)}
-                  aria-current={view === tab.id ? "page" : undefined}
-                  className={cn(
-                    "flex flex-col items-center gap-0.5 rounded-xl px-1 py-2 text-[11px] font-semibold transition-all",
-                    view === tab.id
-                      ? "bg-card text-primary shadow-sm"
-                      : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
-                  )}
-                >
-                  <tab.icon className="size-[18px]" />
-                  <span className="max-w-full truncate">{tab.label}</span>
-                </button>
-              ))}
-            </div>
-          </nav>
+          <div role="tablist" aria-label="Seções da viagem" className="flex shrink-0 gap-5 overflow-x-auto border-b border-rule px-4">
+            {TABS.map((tab, index) => (
+              <button
+                key={tab.id}
+                id={`tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={view === tab.id}
+                aria-controls="trip-panel"
+                tabIndex={view === tab.id ? 0 : -1}
+                onKeyDown={(e) => onTabKeyDown(e, index)}
+                onClick={() => setView(tab.id)}
+                className={cn(
+                  "-mb-px shrink-0 border-b-2 py-3 text-sm font-semibold whitespace-nowrap transition-colors duration-(--dur-micro)",
+                  view === tab.id ? "border-signal text-ink" : "border-transparent text-ink-3 hover:text-ink"
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
-          <div key={view} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto pb-24 animate-in fade-in md:pb-6">
+          <div
+            id="trip-panel"
+            role="tabpanel"
+            aria-labelledby={`tab-${view}`}
+            tabIndex={0}
+            className="min-h-0 flex-1 overflow-y-auto pb-24 md:pb-6"
+          >
             {view === "attractions" && (
               <AttractionsView
                 attractions={sightseeing}
@@ -450,31 +420,24 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
             />
           )}
 
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="icon"
             onClick={() => setSidebarOpen((open) => !open)}
             aria-label={sidebarOpen ? "Esconder painel" : "Mostrar painel"}
-            className="absolute left-3 top-3 z-10 hidden size-10 place-items-center rounded-xl bg-card/95 shadow-soft backdrop-blur transition-colors hover:bg-card md:grid"
+            className="absolute top-3 left-3 z-10 hidden rounded-none border-ink bg-paper-2 md:inline-flex"
           >
-            {sidebarOpen ? <ChevronLeft className="size-5" /> : <ChevronRight className="size-5" />}
-          </button>
+            {sidebarOpen ? <ChevronLeft /> : <ChevronRight />}
+          </Button>
 
           {selectedDay && (
-            <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-violet-700/95 py-1.5 pl-4 pr-1.5 text-sm font-semibold text-white shadow-lg backdrop-blur">
-              <CalendarDays className="size-4" />
-              <span className="whitespace-nowrap">
-                {selectedDay.label || `Dia ${selectedDay.dayNumber}`} ·{" "}
-                {pluralize(selectedDayAttractions.length, "parada", "paradas")}
-                {route && ` · ${route.totalDistance}`}
-              </span>
-              <button
-                type="button"
-                aria-label="Fechar rota do dia"
-                onClick={() => setSelectedDayId(null)}
-                className="grid size-7 place-items-center rounded-full bg-white/15 hover:bg-white/25"
-              >
-                <X className="size-4" />
-              </button>
+            <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-4 border-2 border-ink bg-paper-2 py-1 pr-1 pl-4 text-sm shadow-card">
+              <span className="font-semibold">{selectedDay.label || `Dia ${selectedDay.dayNumber}`}</span>
+              <span className="whitespace-nowrap text-ink-2">{pluralize(selectedDayAttractions.length, "parada", "paradas")}</span>
+              {route && <span className="whitespace-nowrap text-ink-2 tabular-nums">{formatDistance(route.distanceMeters)}</span>}
+              <Button variant="ghost" size="icon-sm" aria-label="Fechar rota do dia" onClick={() => setSelectedDayId(null)}>
+                <X />
+              </Button>
             </div>
           )}
 
@@ -482,21 +445,22 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
         </main>
       </div>
 
-      <button
-        type="button"
+      <Button
+        variant="default"
+        size="lg"
         onClick={() => setMobileView((v) => (v === "map" ? "panel" : "map"))}
-        className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full bg-foreground px-5 py-3 text-sm font-semibold text-background shadow-xl transition-transform active:scale-95 md:hidden"
+        className="fixed bottom-5 left-1/2 z-30 -translate-x-1/2 bg-ink text-on-ink hover:bg-ink-2 md:hidden"
       >
         {mobileView === "map" ? (
           <>
-            <List className="size-4" /> Ver lista
+            <List /> Ver lista
           </>
         ) : (
           <>
-            <MapIcon className="size-4" /> Ver mapa
+            <MapIcon /> Ver mapa
           </>
         )}
-      </button>
+      </Button>
 
       <AddAttractionDialog
         open={addKind !== null}
@@ -512,14 +476,12 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
 
 function TripHeader({
   trip,
-  stats,
   onExit,
   onLogout,
   onExport,
   exporting,
 }: {
   trip: Trip;
-  stats: { ideas: number; confirmed: number; favorites: number; total: number };
   onExit: () => void;
   onLogout: () => void;
   onExport: () => void;
@@ -527,106 +489,39 @@ function TripHeader({
 }) {
   const countdown = tripCountdown(trip.startDate, trip.endDate);
   const range = formatDateRange(trip.startDate, trip.endDate);
-  const confirmedShare = stats.total ? stats.confirmed / stats.total : 0;
+  const facts = [trip.location, range, pluralize(trip.numDays ?? 5, "dia", "dias")].filter(Boolean) as string[];
 
   return (
-    <header className={cn("relative shrink-0 overflow-hidden bg-gradient-to-br text-white", tripGradient(trip.id))}>
-      <div className="bg-dots absolute inset-0 opacity-50" />
-      <div className="absolute -right-16 -top-28 size-80 rounded-full bg-white/10 blur-3xl" />
-      <div className="relative px-4 py-3 md:px-6 md:py-4">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onExit}
-            className="-ml-2 inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-sm font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <ArrowLeft className="size-4" /> Minhas viagens
-          </button>
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onExport}
-              disabled={exporting}
-              className="rounded-xl bg-white/10 text-white hover:bg-white/20 hover:text-white"
-            >
-              {exporting ? <Loader2 className="animate-spin" /> : <Download />}
-              <span className="hidden sm:inline">Exportar roteiro</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onLogout}
-              aria-label="Sair"
-              className="rounded-xl text-white hover:bg-white/15 hover:text-white"
-            >
-              <LogOut />
-            </Button>
-          </div>
-        </div>
-
-        <div className="mt-2 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-          <div className="min-w-0">
-            <h1 className="truncate text-xl font-extrabold md:text-3xl">{trip.name}</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/85 md:gap-x-4 md:text-sm">
-              {trip.location && (
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="size-4" /> {trip.location}
-                </span>
-              )}
-              {range && (
-                <span className="inline-flex items-center gap-1">
-                  <CalendarDays className="size-4" /> {range}
-                </span>
-              )}
-              <span className="inline-flex items-center gap-1">
-                <Sun className="size-4" /> {pluralize(trip.numDays ?? 5, "dia", "dias")}
-              </span>
-              {countdown && (
-                <span
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-xs font-semibold",
-                    countdown.tone === "now" ? "bg-emerald-400 text-emerald-950" : "bg-white/20"
-                  )}
-                >
-                  {countdown.label}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="hidden items-center gap-2 md:flex">
-            <HeaderStat icon={Lightbulb} value={stats.ideas} label="ideias" />
-            <HeaderStat icon={CheckCircle2} value={stats.confirmed} label="confirmadas" />
-            <HeaderStat icon={Heart} value={stats.favorites} label="favoritas" />
-            {stats.total > 0 && (
-              <div className="flex items-center gap-2 rounded-2xl bg-white/15 py-1 pl-1 pr-3 backdrop-blur">
-                <ProgressRing value={confirmedShare} size={40} stroke={4} label="Atrações confirmadas">
-                  <span className="text-[10px] font-bold tabular-nums">{Math.round(confirmedShare * 100)}%</span>
-                </ProgressRing>
-                <span className="text-[11px] font-medium leading-tight text-white/80">
-                  do plano
-                  <br />
-                  confirmado
-                </span>
-              </div>
-            )}
-          </div>
+    <header className="band-ink grain shrink-0">
+      <div className="flex h-14 items-center gap-3 px-2 md:px-4">
+        <Button variant="band" size="sm" onClick={onExit} aria-label="Voltar para viagens">
+          <ArrowLeft />
+          <span className="hidden sm:inline">Viagens</span>
+        </Button>
+        <h1 className="min-w-0 truncate text-xl text-on-ink md:text-2xl">{trip.name}</h1>
+        <p className="hidden min-w-0 items-center gap-4 text-sm whitespace-nowrap text-on-ink-2 lg:flex">
+          {facts.map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+          {countdown && <span className="text-on-ink">{countdown}</span>}
+        </p>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Button variant="band" size="sm" onClick={onExport} disabled={exporting} aria-label="Exportar roteiro">
+            {exporting ? <Loader2 className="motion-safe:animate-spin" /> : <Download />}
+            <span className="hidden sm:inline">Exportar</span>
+          </Button>
+          <Button variant="band" size="icon-sm" onClick={onLogout} aria-label="Sair">
+            <LogOut />
+          </Button>
         </div>
       </div>
-    </header>
-  );
-}
-
-function HeaderStat({ icon: Icon, value, label }: { icon: LucideIcon; value: number; label: string }) {
-  return (
-    <div className="rounded-2xl bg-white/15 px-3 py-1.5 backdrop-blur">
-      <p className="flex items-center gap-1 font-display text-lg font-extrabold leading-none tabular-nums">
-        <Icon className="size-4 opacity-80" />
-        {value}
+      <p className="flex gap-3 overflow-x-auto px-4 pb-3 text-xs whitespace-nowrap text-on-ink-2 lg:hidden">
+        {facts.map((fact) => (
+          <span key={fact}>{fact}</span>
+        ))}
+        {countdown && <span className="text-on-ink">{countdown}</span>}
       </p>
-      <p className="mt-0.5 text-[11px] font-medium text-white/75">{label}</p>
-    </div>
+    </header>
   );
 }
 
@@ -672,72 +567,53 @@ function AttractionsView({
   });
 
   return (
-    <div className="space-y-4 p-4">
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+    <div>
+      <div className="flex gap-2 px-4 pt-4">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
           <Input
+            type="search"
             aria-label="Buscar atração"
-            placeholder="Buscar nas suas atrações"
+            placeholder="Buscar"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="h-11 rounded-xl bg-card pl-9"
+            className="pl-9"
           />
         </div>
-        <Button onClick={onAdd} className="h-11 rounded-xl px-4 shadow-md shadow-violet-500/20">
+        <Button onClick={onAdd}>
           <Plus /> Adicionar
         </Button>
       </div>
 
-      <div className="scrollbar-thin -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5">
+      <div role="group" aria-label="Filtrar atrações" className="flex gap-4 overflow-x-auto px-4 pt-3 pb-2">
         {filters.map((f) => (
           <button
             key={f.id}
             type="button"
+            aria-pressed={filter === f.id}
             onClick={() => setFilter(f.id)}
             className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all",
-              filter === f.id
-                ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                : "bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground"
+              "shrink-0 border-b-2 py-1 text-sm whitespace-nowrap transition-colors duration-(--dur-micro)",
+              filter === f.id ? "border-signal font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink"
             )}
           >
-            {f.label}
-            <span
-              className={cn(
-                "rounded-full px-1.5 text-[10px] tabular-nums",
-                filter === f.id ? "bg-white/20" : "bg-muted"
-              )}
-            >
-              {f.count}
-            </span>
+            {f.label} <span className="tabular-nums">{f.count}</span>
           </button>
         ))}
       </div>
 
       {loading ? (
-        <div className="space-y-3">
+        <div className="space-y-px border-y border-rule">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-24 animate-pulse rounded-2xl bg-muted" />
+            <div key={i} className="h-16 bg-paper-2 motion-safe:animate-pulse" />
           ))}
         </div>
       ) : attractions.length === 0 ? (
-        <div className="rounded-3xl border-2 border-dashed border-violet-200 bg-violet-50/50 p-8 text-center">
-          <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-lg shadow-violet-500/25">
-            <MapPinned className="size-7" />
-          </div>
-          <h3 className="text-lg font-bold">Comece pelos lugares dos sonhos</h3>
-          <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">
-            Adicione museus, praias e restaurantes como ideias. Quando decidirem, é só confirmar.
-          </p>
-          <Button onClick={onAdd} className="mt-5 h-11 rounded-xl">
-            <Plus /> Adicionar primeira atração
-          </Button>
-        </div>
+        <p className="border-y border-rule px-4 py-6 text-ink-2">Nenhuma atração ainda.</p>
       ) : visible.length === 0 ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">Nenhuma atração neste filtro.</p>
+        <p className="border-y border-rule px-4 py-6 text-ink-2">Nada neste filtro.</p>
       ) : (
-        <div className="space-y-3">
+        <ul className="divide-y divide-rule border-y border-rule">
           {visible.map((attraction) => (
             <AttractionCard
               key={attraction.id}
@@ -750,7 +626,7 @@ function AttractionsView({
               onDelete={() => onDelete(attraction)}
             />
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );
@@ -758,22 +634,24 @@ function AttractionsView({
 
 function MapLegend({ showRoute }: { showRoute: boolean }) {
   const items = [
-    { label: "Ideia", color: MARKER_COLORS.idea },
-    { label: "Confirmada", color: MARKER_COLORS.confirmed },
-    { label: "Alojamento", color: MARKER_COLORS.accommodation },
+    { label: "Ideia", tone: "pin--idea", glyph: "★" },
+    { label: "Confirmada", tone: "pin--confirmed", glyph: "✓" },
+    { label: "Hotel", tone: "pin--lodging", glyph: "H" },
   ];
   return (
-    <div className="absolute bottom-4 left-3 z-10 hidden rounded-2xl bg-card/95 px-3.5 py-2.5 text-xs shadow-soft backdrop-blur md:block">
-      <ul className="space-y-1.5">
+    <div className="absolute bottom-4 left-3 z-10 hidden border border-rule bg-paper-2 px-3 py-2.5 text-xs md:block">
+      <ul className="space-y-2">
         {items.map((item) => (
-          <li key={item.label} className="flex items-center gap-2 font-medium">
-            <span className="size-3 rounded-full ring-2 ring-white" style={{ background: item.color }} />
+          <li key={item.label} className="flex items-center gap-2">
+            <span className={cn("pin pin--sm", item.tone)} aria-hidden="true">
+              <span>{item.glyph}</span>
+            </span>
             {item.label}
           </li>
         ))}
         {showRoute && (
-          <li className="flex items-center gap-2 font-medium">
-            <span className="h-1 w-3 rounded-full" style={{ background: MARKER_COLORS.selected }} />
+          <li className="flex items-center gap-2">
+            <span className="h-1 w-[18px] bg-signal" aria-hidden="true" />
             Rota do dia
           </li>
         )}

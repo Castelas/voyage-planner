@@ -5,36 +5,20 @@ import { PACKING_CATEGORIES, type PackingCategory } from "@shared/const";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ProgressRing } from "@/components/ProgressRing";
-import {
-  Backpack,
-  Check,
-  ChevronDown,
-  Droplets,
-  FileText,
-  Luggage,
-  Minus,
-  Pill,
-  Plus,
-  RotateCcw,
-  Shirt,
-  Smartphone,
-  Sparkles,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { Stepper } from "@/components/Stepper";
+import { ChevronDown, Plus, RotateCcw, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 type PackingItem = RouterOutputs["packing"]["list"][number];
 
-const CATEGORY_META: Record<PackingCategory, { label: string; icon: LucideIcon; tint: string }> = {
-  documents: { label: "Documentos", icon: FileText, tint: "bg-amber-100 text-amber-700" },
-  clothes: { label: "Roupas", icon: Shirt, tint: "bg-violet-100 text-violet-700" },
-  toiletries: { label: "Higiene", icon: Droplets, tint: "bg-sky-100 text-sky-700" },
-  electronics: { label: "Eletrônicos", icon: Smartphone, tint: "bg-indigo-100 text-indigo-700" },
-  health: { label: "Saúde", icon: Pill, tint: "bg-rose-100 text-rose-700" },
-  other: { label: "Outros", icon: Backpack, tint: "bg-slate-100 text-slate-700" },
+const CATEGORY_LABELS: Record<PackingCategory, string> = {
+  documents: "Documentos",
+  clothes: "Roupas",
+  toiletries: "Higiene",
+  electronics: "Eletrônicos",
+  health: "Saúde",
+  other: "Outros",
 };
 
 const SUGGESTIONS: Record<PackingCategory, string[]> = {
@@ -59,14 +43,7 @@ const SUGGESTIONS: Record<PackingCategory, string[]> = {
     "Chinelo",
     "Óculos de sol",
   ],
-  toiletries: [
-    "Escova e pasta de dente",
-    "Desodorante",
-    "Shampoo e condicionador",
-    "Protetor solar",
-    "Hidratante",
-    "Kit de barbear",
-  ],
+  toiletries: ["Escova e pasta de dente", "Desodorante", "Shampoo e condicionador", "Protetor solar", "Hidratante", "Kit de barbear"],
   electronics: ["Carregador do celular", "Adaptador de tomada", "Power bank", "Fones de ouvido"],
   health: ["Remédios de uso contínuo", "Analgésico", "Curativos", "Repelente", "Álcool em gel"],
   other: ["Mochila de passeio", "Garrafa de água", "Cadeado para mala", "Saco para roupa suja"],
@@ -97,13 +74,6 @@ function toCategory(category: string): PackingCategory {
 
 const normalize = (name: string) => name.trim().toLocaleLowerCase("pt-BR");
 
-function headline(packed: number, total: number) {
-  if (total === 0) return "Vamos fazer a mala?";
-  if (packed === total) return "Mala pronta!";
-  if (packed === 0) return "Hora de fazer a mala";
-  return packed / total >= 0.5 ? "Quase lá!" : "Bom começo!";
-}
-
 export function PackingPanel({ tripId }: { tripId: number }) {
   const utils = trpc.useUtils();
   const listKey = { tripId };
@@ -119,13 +89,10 @@ export function PackingPanel({ tripId }: { tripId: number }) {
     items: items.filter((i) => toCategory(i.category) === category),
   })).filter((g) => g.items.length > 0);
 
-  const patchItems = (updater: (items: PackingItem[]) => PackingItem[]) =>
-    utils.packing.list.setData(listKey, (old) => (old ? updater(old) : old));
-
   const optimistic = async (updater: (items: PackingItem[]) => PackingItem[]) => {
     await utils.packing.list.cancel(listKey);
     const previous = utils.packing.list.getData(listKey);
-    patchItems(updater);
+    utils.packing.list.setData(listKey, (old) => (old ? updater(old) : old));
     return { previous };
   };
   const rollback = (context?: { previous?: PackingItem[] }) => {
@@ -135,23 +102,17 @@ export function PackingPanel({ tripId }: { tripId: number }) {
   };
 
   const addMutation = trpc.packing.addItems.useMutation({
-    onSuccess: ({ added }, { items: requested }) => {
-      utils.packing.list.invalidate(listKey);
-      if (requested.length > 1) toast.success(`${added} itens adicionados à mala`);
-    },
+    onSuccess: () => utils.packing.list.invalidate(listKey),
     onError: () => toast.error("Não foi possível adicionar"),
   });
-
   const updateMutation = trpc.packing.updateItem.useMutation({
     onMutate: (input) => optimistic((list) => list.map((i) => (i.id === input.id ? { ...i, ...input } : i))),
     onError: (_err, _input, context) => rollback(context),
   });
-
   const removeMutation = trpc.packing.removeItem.useMutation({
     onMutate: ({ id }) => optimistic((list) => list.filter((i) => i.id !== id)),
     onError: (_err, _input, context) => rollback(context),
   });
-
   const setAllMutation = trpc.packing.setAllPacked.useMutation({
     onMutate: ({ isPacked }) => optimistic((list) => list.map((i) => ({ ...i, isPacked }))),
     onError: (_err, _input, context) => rollback(context),
@@ -169,150 +130,143 @@ export function PackingPanel({ tripId }: { tripId: number }) {
     setNewName("");
   };
 
-  const addSuggestion = (name: string, category: PackingCategory) =>
-    addMutation.mutate({ tripId, items: [{ name, category }] });
-
-  const progress = items.length ? packedCount / items.length : 0;
+  const allPacked = items.length > 0 && packedCount === items.length;
   const suggestionsOpen = showSuggestions || items.length === 0;
 
   return (
-    <div className="space-y-4 p-4">
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-violet-600 via-purple-600 to-fuchsia-500 p-5 text-white shadow-lg shadow-violet-500/25">
-        <div className="bg-dots absolute inset-0 opacity-50" />
-        <div className="absolute -bottom-16 -right-10 size-44 rounded-full bg-fuchsia-300/20 blur-2xl" />
-        <div className="relative flex items-center gap-4">
-          <ProgressRing value={progress} size={76} stroke={7} label="Itens na mala">
-            {items.length > 0 ? (
-              <span className="font-display text-lg font-extrabold tabular-nums">{Math.round(progress * 100)}%</span>
-            ) : (
-              <Luggage className="size-7" />
-            )}
-          </ProgressRing>
-          <div className="min-w-0">
-            <h2 className="text-xl font-extrabold">{headline(packedCount, items.length)}</h2>
-            <p className="text-sm text-white/85">
-              {items.length > 0
-                ? `${packedCount} de ${items.length} itens já estão na mala`
-                : "Monte sua lista e vá marcando o que já foi guardado."}
-            </p>
-          </div>
+    <div className="pb-6">
+      <div className="px-4 pt-5 pb-4">
+        <div className="flex items-baseline justify-between gap-4">
+          <h2>Mala</h2>
+          {items.length > 0 && (
+            <span className="text-sm font-semibold tabular-nums text-ink-2">
+              {allPacked ? "Tudo na mala" : `${packedCount} de ${items.length} na mala`}
+            </span>
+          )}
         </div>
-      </section>
+        {items.length > 0 && (
+          <div
+            className="mt-3 h-1.5 bg-paper-3"
+            role="meter"
+            aria-label="Itens na mala"
+            aria-valuemin={0}
+            aria-valuemax={items.length}
+            aria-valuenow={packedCount}
+          >
+            <div
+              className={cn("h-full", allPacked ? "bg-confirmed" : "bg-signal")}
+              style={{ width: `${(packedCount / items.length) * 100}%` }}
+            />
+          </div>
+        )}
+      </div>
 
-      <form onSubmit={addCustom} className="flex gap-2">
+      <form onSubmit={addCustom} className="flex gap-2 px-4 pb-4">
         <Input
           aria-label="Novo item"
-          placeholder="Novo item…"
+          placeholder="Novo item"
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
-          className="h-11 min-w-0 flex-1 rounded-xl bg-card"
+          className="flex-1"
         />
         <Select value={newCategory} onValueChange={(v) => setNewCategory(v as PackingCategory)}>
-          <SelectTrigger aria-label="Categoria" className="h-11 w-[124px] shrink-0 rounded-xl bg-card">
+          <SelectTrigger aria-label="Categoria" className="w-[8.5rem] shrink-0">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {PACKING_CATEGORIES.map((c) => (
               <SelectItem key={c} value={c}>
-                {CATEGORY_META[c].label}
+                {CATEGORY_LABELS[c]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <Button type="submit" size="icon" aria-label="Adicionar item" className="size-11 rounded-xl" disabled={!newName.trim()}>
+        <Button type="submit" size="icon" aria-label="Adicionar item" disabled={!newName.trim()}>
           <Plus />
         </Button>
       </form>
 
       {isLoading ? (
-        <div className="h-32 animate-pulse rounded-3xl bg-muted" />
+        <div className="space-y-px border-y border-rule">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-11 bg-paper-2 motion-safe:animate-pulse" />
+          ))}
+        </div>
       ) : items.length === 0 ? (
-        <section className="rounded-3xl border-2 border-dashed border-violet-200 bg-violet-50/50 p-6 text-center">
-          <div className="mx-auto mb-3 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-lg shadow-violet-500/25">
-            <Luggage className="size-7" />
-          </div>
-          <h3 className="text-base font-bold">Sua mala está vazia</h3>
-          <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">
-            Comece com uma lista de {ESSENTIALS.length} essenciais e ajuste do seu jeito.
-          </p>
+        <div className="border-y border-rule px-4 py-6">
+          <p className="text-ink-2">Mala vazia.</p>
           <Button
-            className="mt-4 h-11 rounded-xl"
+            variant="outline"
+            className="mt-3"
             disabled={addMutation.isPending}
             onClick={() => addMutation.mutate({ tripId, items: ESSENTIALS })}
           >
-            <Sparkles /> Usar lista de essenciais
+            Usar lista básica
           </Button>
-        </section>
-      ) : (
-        <div className="space-y-3">
-          {groups.map(({ category, items: groupItems }) => {
-            const meta = CATEGORY_META[category];
-            const groupPacked = groupItems.filter((i) => i.isPacked).length;
-            return (
-              <section key={category} className="overflow-hidden rounded-3xl border bg-card shadow-soft">
-                <header className="flex items-center gap-2.5 px-4 pb-2 pt-3">
-                  <span className={cn("grid size-8 place-items-center rounded-xl", meta.tint)}>
-                    <meta.icon className="size-4" />
-                  </span>
-                  <h3 className="flex-1 text-[15px] font-bold">{meta.label}</h3>
-                  <span
-                    className={cn(
-                      "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
-                      groupPacked === groupItems.length ? "bg-emerald-100 text-emerald-700" : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    {groupPacked}/{groupItems.length}
-                  </span>
-                </header>
-                <ul className="divide-y divide-border/60">
-                  {groupItems.map((item) => (
-                    <PackingRow
-                      key={item.id}
-                      item={item}
-                      onToggle={() => updateMutation.mutate({ id: item.id, isPacked: !item.isPacked })}
-                      onQuantity={(quantity) => updateMutation.mutate({ id: item.id, quantity })}
-                      onRemove={() => removeMutation.mutate({ id: item.id })}
-                    />
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
         </div>
+      ) : (
+        groups.map(({ category, items: groupItems }) => {
+          const groupPacked = groupItems.filter((i) => i.isPacked).length;
+          return (
+            <section key={category} className="pt-2">
+              <div className="flex items-baseline justify-between px-4 py-2">
+                <h3 className="font-sans text-sm font-semibold">{CATEGORY_LABELS[category]}</h3>
+                <span className="small-print tabular-nums">
+                  {groupPacked}/{groupItems.length}
+                </span>
+              </div>
+              <ul className="divide-y divide-rule border-y border-rule">
+                {groupItems.map((item) => (
+                  <PackingRow
+                    key={item.id}
+                    item={item}
+                    onToggle={() => updateMutation.mutate({ id: item.id, isPacked: !item.isPacked })}
+                    onQuantity={(quantity) => updateMutation.mutate({ id: item.id, quantity })}
+                    onRemove={() => removeMutation.mutate({ id: item.id })}
+                  />
+                ))}
+              </ul>
+            </section>
+          );
+        })
       )}
 
-      <section className="rounded-3xl border bg-card p-4 shadow-soft">
-        <button
-          type="button"
-          onClick={() => setShowSuggestions((v) => !v)}
-          disabled={items.length === 0}
-          className="flex w-full items-center justify-between gap-2 text-left"
-        >
-          <span className="flex items-center gap-2 font-display text-[15px] font-bold">
-            <Sparkles className="size-4 text-primary" />
-            Sugestões para não esquecer
-          </span>
-          {items.length > 0 && (
-            <ChevronDown className={cn("size-5 text-muted-foreground transition-transform", suggestionsOpen && "rotate-180")} />
-          )}
-        </button>
+      <section className="px-4 pt-6">
+        {items.length === 0 ? (
+          <h2>Sugestões</h2>
+        ) : (
+          <h2>
+            <button
+              type="button"
+              onClick={() => setShowSuggestions((v) => !v)}
+              aria-expanded={suggestionsOpen}
+              className="flex min-h-10 w-full items-center justify-between gap-2 text-left"
+            >
+              Sugestões
+              <ChevronDown
+                className={cn("size-5 text-ink-3 transition-transform duration-(--dur-short)", suggestionsOpen && "rotate-180")}
+                aria-hidden="true"
+              />
+            </button>
+          </h2>
+        )}
         {suggestionsOpen && (
-          <div className="mt-3 space-y-3 animate-in fade-in">
+          <div className="mt-3 space-y-3">
             {PACKING_CATEGORIES.map((category) => {
               const missing = SUGGESTIONS[category].filter((name) => !existingNames.has(normalize(name)));
               if (missing.length === 0) return null;
               return (
                 <div key={category}>
-                  <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{CATEGORY_META[category].label}</p>
+                  <p className="small-print mb-1.5">{CATEGORY_LABELS[category]}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {missing.map((name) => (
                       <button
                         key={name}
                         type="button"
-                        onClick={() => addSuggestion(name, category)}
-                        className="inline-flex items-center gap-1 rounded-full border border-dashed border-violet-300 px-2.5 py-1 text-xs font-medium text-violet-700 transition-all hover:border-solid hover:border-primary hover:bg-violet-50"
+                        onClick={() => addMutation.mutate({ tripId, items: [{ name, category }] })}
+                        className="inline-flex items-center gap-1 border border-rule bg-paper-2 px-2 py-1 text-sm text-ink-2 transition-colors duration-(--dur-micro) hover:border-ink hover:text-ink"
                       >
-                        <Plus className="size-3" />
+                        <Plus className="size-3.5" aria-hidden="true" />
                         {name}
                       </button>
                     ))}
@@ -325,12 +279,8 @@ export function PackingPanel({ tripId }: { tripId: number }) {
       </section>
 
       {packedCount > 0 && (
-        <Button
-          variant="ghost"
-          className="w-full rounded-xl text-muted-foreground"
-          onClick={() => setAllMutation.mutate({ tripId, isPacked: false })}
-        >
-          <RotateCcw /> Desmarcar tudo para a mala da volta
+        <Button variant="ghost" className="mx-4 mt-4" onClick={() => setAllMutation.mutate({ tripId, isPacked: false })}>
+          <RotateCcw /> Desmarcar tudo
         </Button>
       )}
     </div>
@@ -348,63 +298,17 @@ function PackingRow({
   onQuantity: (quantity: number) => void;
   onRemove: () => void;
 }) {
+  const id = `pack-${item.id}`;
   return (
-    <li className="flex items-center gap-2 px-4 py-2">
-      <button
-        type="button"
-        role="checkbox"
-        aria-checked={item.isPacked}
-        onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center gap-3 py-1 text-left"
-      >
-        <span
-          className={cn(
-            "grid size-6 shrink-0 place-items-center rounded-full border-2 transition-all duration-200",
-            item.isPacked
-              ? "scale-105 border-emerald-500 bg-emerald-500 text-white"
-              : "border-violet-300 text-transparent hover:border-primary"
-          )}
-        >
-          <Check className="size-3.5" strokeWidth={3} />
-        </span>
-        <span
-          className={cn(
-            "truncate text-sm transition-colors",
-            item.isPacked ? "text-muted-foreground line-through decoration-2" : "font-medium"
-          )}
-        >
-          {item.name}
-        </span>
-      </button>
-      <div className="flex shrink-0 items-center rounded-full bg-secondary/70">
-        <button
-          type="button"
-          aria-label={`Menos ${item.name}`}
-          disabled={item.quantity <= 1}
-          onClick={() => onQuantity(item.quantity - 1)}
-          className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:text-primary disabled:opacity-30"
-        >
-          <Minus className="size-3.5" />
-        </button>
-        <span className="w-5 text-center text-xs font-bold tabular-nums">{item.quantity}</span>
-        <button
-          type="button"
-          aria-label={`Mais ${item.name}`}
-          disabled={item.quantity >= 99}
-          onClick={() => onQuantity(item.quantity + 1)}
-          className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:text-primary disabled:opacity-30"
-        >
-          <Plus className="size-3.5" />
-        </button>
-      </div>
-      <button
-        type="button"
-        aria-label={`Remover ${item.name}`}
-        onClick={onRemove}
-        className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground/60 transition-colors hover:bg-red-50 hover:text-red-500"
-      >
-        <X className="size-4" />
-      </button>
+    <li className="flex items-center gap-3 px-4 py-2">
+      <input id={id} type="checkbox" checked={item.isPacked} onChange={onToggle} className="size-[18px] shrink-0 accent-signal" />
+      <label htmlFor={id} className={cn("min-w-0 flex-1 truncate text-sm", item.isPacked && "text-ink-3 line-through")}>
+        {item.name}
+      </label>
+      <Stepper compact value={item.quantity} min={1} max={99} onChange={onQuantity} label={item.name} />
+      <Button variant="ghost" size="icon-sm" aria-label={`Remover ${item.name}`} onClick={onRemove}>
+        <X />
+      </Button>
     </li>
   );
 }

@@ -92,7 +92,7 @@ const FORGE_KEY = import.meta.env.VITE_FRONTEND_FORGE_API_KEY;
 const FORGE_BASE_URL =
   import.meta.env.VITE_FRONTEND_FORGE_API_URL ||
   "https://forge.butterfly-effect.dev";
-const LIBRARIES = "marker,places,geocoding,geometry";
+const LIBRARIES = "marker,geometry";
 
 let scriptPromise: Promise<void> | null = null;
 
@@ -170,20 +170,14 @@ export function MapView({
   }, [init]);
 
   return (
-    <div className={cn("relative w-full h-[500px] bg-secondary", className)}>
+    <div className={cn("relative h-[500px] w-full bg-paper-3", className)}>
       <div ref={mapContainer} className="absolute inset-0" />
       {failed && (
-        <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-violet-50 via-background to-fuchsia-50 p-6">
-          <div className="max-w-xs text-center">
-            <div className="mx-auto mb-4 grid size-16 place-items-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-lg shadow-violet-500/25">
-              <MapPinned className="size-8" />
-            </div>
-            <h3 className="text-lg font-bold">Mapa indisponível</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Não foi possível carregar o Google Maps. Seu roteiro, orçamento e mala continuam funcionando
-              normalmente.
-            </p>
-          </div>
+        <div className="absolute inset-0 grid place-items-center p-6">
+          <p className="flex items-center gap-2 text-sm text-ink-2">
+            <MapPinned className="size-5 text-ink-3" aria-hidden="true" />
+            Mapa indisponível
+          </p>
         </div>
       )}
     </div>

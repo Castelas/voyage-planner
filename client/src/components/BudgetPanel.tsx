@@ -14,16 +14,12 @@ import {
   BedDouble,
   Check,
   Package,
-  Plus,
-  Receipt,
   Settings2,
   ShoppingBag,
   Ticket,
   Trash2,
   TrainFront,
-  Users,
   UtensilsCrossed,
-  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,13 +29,13 @@ import { currencySymbol, formatMoney, parseMoneyInput } from "@/lib/format";
 type Trip = NonNullable<RouterOutputs["trips"]["get"]>;
 type Expense = RouterOutputs["budget"]["listExpenses"][number];
 
-const CATEGORY_META: Record<ExpenseCategory, { label: string; icon: LucideIcon; tint: string }> = {
-  accommodation: { label: "Hotel", icon: BedDouble, tint: "bg-blue-100 text-blue-700" },
-  transport: { label: "Transporte", icon: TrainFront, tint: "bg-teal-100 text-teal-700" },
-  food: { label: "Comida", icon: UtensilsCrossed, tint: "bg-orange-100 text-orange-700" },
-  activities: { label: "Passeios", icon: Ticket, tint: "bg-violet-100 text-violet-700" },
-  shopping: { label: "Compras", icon: ShoppingBag, tint: "bg-pink-100 text-pink-700" },
-  other: { label: "Outros", icon: Package, tint: "bg-slate-100 text-slate-700" },
+const CATEGORY_META: Record<ExpenseCategory, { label: string; icon: LucideIcon }> = {
+  accommodation: { label: "Hotel", icon: BedDouble },
+  transport: { label: "Transporte", icon: TrainFront },
+  food: { label: "Comida", icon: UtensilsCrossed },
+  activities: { label: "Passeios", icon: Ticket },
+  shopping: { label: "Compras", icon: ShoppingBag },
+  other: { label: "Outros", icon: Package },
 };
 
 const CURRENCY_LABELS: Record<Currency, string> = {
@@ -49,8 +45,8 @@ const CURRENCY_LABELS: Record<Currency, string> = {
   GBP: "Libra (£)",
 };
 
-function categoryMeta(category: string) {
-  return CATEGORY_META[category as ExpenseCategory] ?? CATEGORY_META.other;
+function categoryKey(category: string): ExpenseCategory {
+  return (EXPENSE_CATEGORIES as readonly string[]).includes(category) ? (category as ExpenseCategory) : "other";
 }
 
 export function BudgetPanel({ trip }: { trip: Trip }) {
@@ -65,7 +61,7 @@ export function BudgetPanel({ trip }: { trip: Trip }) {
     const paid = expenses.filter((e) => e.isPaid).reduce((sum, e) => sum + e.amount, 0);
     const planned = expenses.filter((e) => !e.isPaid).reduce((sum, e) => sum + e.amount, 0);
     const byCategory = EXPENSE_CATEGORIES.map((category) => {
-      const items = expenses.filter((e) => e.category === category);
+      const items = expenses.filter((e) => categoryKey(e.category) === category);
       return {
         category,
         amount: items.reduce((sum, e) => sum + e.amount, 0),
@@ -80,47 +76,34 @@ export function BudgetPanel({ trip }: { trip: Trip }) {
   const refresh = () => utils.budget.listExpenses.invalidate({ tripId: trip.id });
 
   return (
-    <div className="space-y-4 p-4">
-      <BudgetHero
-        trip={trip}
-        totals={totals}
-        money={money}
-        onOpenSettings={() => setEditingSettings((v) => !v)}
-      />
+    <div className="pb-6">
+      <BudgetSummary trip={trip} totals={totals} money={money} onOpenSettings={() => setEditingSettings((v) => !v)} />
 
       {editingSettings && <BudgetSettings trip={trip} onDone={() => setEditingSettings(false)} />}
 
       {totals.byCategory.length > 0 && (
-        <section className="rounded-3xl border bg-card p-4 shadow-soft">
-          <h3 className="mb-3 text-base font-bold">Para onde vai o dinheiro</h3>
-          <ul className="space-y-3">
+        <section className="px-4 pt-6">
+          <h2>Por categoria</h2>
+          <ul className="mt-3 space-y-3">
             {totals.byCategory.map((row) => {
-              const meta = categoryMeta(row.category);
+              const meta = CATEGORY_META[row.category];
               const share = totals.total > 0 ? row.amount / totals.total : 0;
               return (
                 <Tooltip key={row.category}>
                   <TooltipTrigger asChild>
-                    <li className="cursor-default rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0}>
-                      <div className="flex items-center gap-2.5 text-sm">
-                        <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg", meta.tint)}>
-                          <meta.icon className="size-4" />
-                        </span>
-                        <span className="flex-1 font-medium">{meta.label}</span>
+                    <li tabIndex={0} className="cursor-default">
+                      <div className="flex items-baseline gap-3 text-sm">
+                        <span className="flex-1">{meta.label}</span>
                         <span className="font-semibold tabular-nums">{money(row.amount)}</span>
-                        <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">
-                          {Math.round(share * 100)}%
-                        </span>
+                        <span className="small-print w-10 text-right tabular-nums">{Math.round(share * 100)}%</span>
                       </div>
-                      <div className="ml-[38px] mt-1.5 h-2">
-                        <div
-                          className="h-full rounded-r-[4px] bg-primary transition-all duration-500"
-                          style={{ width: `${Math.max(share * 100, 1.5)}%` }}
-                        />
+                      <div className="mt-1.5 h-1.5 bg-paper-3">
+                        <div className="h-full bg-signal" style={{ width: `${Math.max(share * 100, 1)}%` }} />
                       </div>
                     </li>
                   </TooltipTrigger>
                   <TooltipContent side="top">
-                    {meta.label}: {money(row.paid)} pago · {money(row.amount - row.paid)} previsto
+                    {money(row.paid)} pago, {money(row.amount - row.paid)} previsto
                   </TooltipContent>
                 </Tooltip>
               );
@@ -131,25 +114,21 @@ export function BudgetPanel({ trip }: { trip: Trip }) {
 
       <AddExpenseForm tripId={trip.id} currency={currency} onAdded={refresh} />
 
-      <section className="space-y-2">
-        <div className="flex items-baseline justify-between px-1">
-          <h3 className="text-base font-bold">Despesas</h3>
-          {expenses.length > 0 && (
-            <span className="text-xs text-muted-foreground">Toque numa despesa para editar</span>
-          )}
+      <section className="pt-8">
+        <div className="flex items-baseline justify-between px-4">
+          <h2>Despesas</h2>
+          {expenses.length > 0 && <span className="small-print tabular-nums">{expenses.length}</span>}
         </div>
         {isLoading ? (
-          <div className="h-20 animate-pulse rounded-2xl bg-muted" />
-        ) : expenses.length === 0 ? (
-          <div className="rounded-2xl border-2 border-dashed p-6 text-center">
-            <Receipt className="mx-auto mb-2 size-8 text-violet-300" />
-            <p className="text-sm font-semibold">Nenhuma despesa ainda</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Registre passagens, hotel e passeios para ver o total e quanto fica por pessoa.
-            </p>
+          <div className="mt-3 space-y-px border-y border-rule">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-14 bg-paper-2 motion-safe:animate-pulse" />
+            ))}
           </div>
+        ) : expenses.length === 0 ? (
+          <p className="mt-3 border-y border-rule px-4 py-6 text-ink-2">Nenhuma despesa ainda.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="mt-3 divide-y divide-rule border-y border-rule">
             {expenses.map((expense) => (
               <ExpenseRow key={expense.id} expense={expense} currency={currency} onChanged={refresh} />
             ))}
@@ -160,7 +139,7 @@ export function BudgetPanel({ trip }: { trip: Trip }) {
   );
 }
 
-function BudgetHero({
+function BudgetSummary({
   trip,
   totals,
   money,
@@ -174,137 +153,91 @@ function BudgetHero({
   const budget = trip.budget;
   const travelers = trip.travelers || 1;
   const scale = budget ? Math.max(budget, totals.total) : 0;
-  const paidWidth = scale ? (totals.paid / scale) * 100 : 0;
-  const plannedWidth = scale ? (totals.planned / scale) * 100 : 0;
   const remaining = budget != null ? budget - totals.total : null;
-  const usage = budget ? totals.total / budget : 0;
-  const status = remaining == null ? null : remaining < 0 ? "over" : usage >= 0.9 ? "near" : "ok";
+  const status = remaining == null ? null : remaining < 0 ? "over" : budget && totals.total / budget >= 0.9 ? "near" : "ok";
 
   return (
-    <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-violet-600 via-purple-600 to-fuchsia-500 p-5 text-white shadow-lg shadow-violet-500/25">
-      <div className="bg-dots absolute inset-0 opacity-50" />
-      <div className="absolute -right-12 -top-16 size-44 rounded-full bg-white/10 blur-2xl" />
-      <div className="relative">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-white/75">Total da viagem</p>
-            <p className="mt-1 font-display text-4xl font-extrabold tabular-nums">{money(totals.total)}</p>
-            <p className="mt-1 text-sm text-white/85">
-              {budget != null ? <>de {money(budget)} de orçamento</> : "Sem orçamento definido"}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Configurar orçamento"
-            onClick={onOpenSettings}
-            className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/15 transition-colors hover:bg-white/25"
-          >
-            <Settings2 className="size-5" />
-          </button>
+    <section className="band-ink grain px-4 py-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm text-on-ink-2">Total da viagem</p>
+          <p className="mt-1 text-3xl font-semibold leading-none tabular-nums">{money(totals.total)}</p>
+          <p className="mt-2 text-sm text-on-ink-2">{budget != null ? `de ${money(budget)}` : "Sem orçamento definido"}</p>
         </div>
-
-        {budget != null ? (
-          <>
-            <div
-              className="mt-4 flex h-3 gap-[2px] overflow-hidden rounded-full bg-white/20"
-              role="meter"
-              aria-label="Uso do orçamento"
-              aria-valuemin={0}
-              aria-valuemax={budget}
-              aria-valuenow={totals.total}
-            >
-              {paidWidth > 0 && (
-                <div
-                  className={cn(
-                    "h-full transition-all duration-500",
-                    status === "over" ? "bg-rose-300" : status === "near" ? "bg-amber-200" : "bg-white"
-                  )}
-                  style={{ width: `${paidWidth}%` }}
-                />
-              )}
-              {plannedWidth > 0 && (
-                <div
-                  className={cn(
-                    "h-full transition-all duration-500",
-                    status === "over" ? "bg-rose-300/60" : status === "near" ? "bg-amber-200/60" : "bg-white/55"
-                  )}
-                  style={{ width: `${plannedWidth}%` }}
-                />
-              )}
-            </div>
-            <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold">
-              {status === "over" ? (
-                <>
-                  <AlertTriangle className="size-4 text-rose-200" />
-                  {money(-remaining!)} acima do orçamento
-                </>
-              ) : status === "near" ? (
-                <>
-                  <AlertTriangle className="size-4 text-amber-200" />
-                  Quase no limite · restam {money(remaining!)}
-                </>
-              ) : (
-                <>
-                  <Check className="size-4" />
-                  Restam {money(remaining!)} para gastar
-                </>
-              )}
-            </p>
-          </>
-        ) : (
-          <Button
-            onClick={onOpenSettings}
-            className="mt-4 h-10 rounded-xl bg-white text-violet-700 hover:bg-white/90"
-          >
-            <Wallet /> Definir orçamento
-          </Button>
-        )}
-
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          <HeroStat label="Pago" value={money(totals.paid)} swatch="bg-white" />
-          <HeroStat label="Previsto" value={money(totals.planned)} swatch="bg-white/55" />
-          <HeroStat
-            className="col-span-2 sm:col-span-1"
-            label={travelers > 1 ? `Por pessoa (${travelers})` : "Por pessoa"}
-            value={money(totals.total / travelers)}
-            icon={<Users className="size-3" />}
-          />
-        </div>
+        <Button variant="band" size="icon" aria-label="Configurar orçamento" onClick={onOpenSettings}>
+          <Settings2 />
+        </Button>
       </div>
-    </section>
-  );
-}
 
-function HeroStat({
-  label,
-  value,
-  swatch,
-  icon,
-  className,
-}: {
-  label: string;
-  value: string;
-  swatch?: string;
-  icon?: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("min-w-0 rounded-2xl bg-white/12 px-3 py-2 backdrop-blur-sm", className)}>
-      <p className="flex items-center gap-1.5 truncate text-[11px] font-medium text-white/80">
-        {swatch && <span className={cn("size-2 shrink-0 rounded-full", swatch)} />}
-        {icon}
-        {label}
-      </p>
-      <p className="truncate font-display text-sm font-bold tabular-nums">{value}</p>
-    </div>
+      {budget != null ? (
+        <>
+          <div
+            className="mt-4 flex h-2 gap-0.5 bg-ink-2"
+            role="meter"
+            aria-label="Uso do orçamento"
+            aria-valuemin={0}
+            aria-valuemax={budget}
+            aria-valuenow={totals.total}
+          >
+            {totals.paid > 0 && (
+              <div
+                className={cn(status === "over" ? "bg-error-on-ink" : status === "near" ? "bg-gold" : "bg-on-ink")}
+                style={{ width: `${(totals.paid / scale) * 100}%` }}
+              />
+            )}
+            {totals.planned > 0 && (
+              <div
+                className={cn(status === "over" ? "bg-error-on-ink" : status === "near" ? "bg-gold-2" : "bg-on-ink-2")}
+                style={{ width: `${(totals.planned / scale) * 100}%` }}
+              />
+            )}
+          </div>
+          <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold">
+            {status === "over" ? (
+              <>
+                <AlertTriangle className="size-4 text-error-on-ink" aria-hidden="true" />
+                {money(-remaining!)} acima do orçamento
+              </>
+            ) : status === "near" ? (
+              <>
+                <AlertTriangle className="size-4 text-gold" aria-hidden="true" />
+                Restam {money(remaining!)}
+              </>
+            ) : (
+              <>
+                <Check className="size-4" aria-hidden="true" />
+                Restam {money(remaining!)}
+              </>
+            )}
+          </p>
+        </>
+      ) : (
+        <Button variant="outline" className="mt-4 border-on-ink text-on-ink hover:bg-ink-2" onClick={onOpenSettings}>
+          Definir orçamento
+        </Button>
+      )}
+
+      <dl className="mt-5 grid grid-cols-3 divide-x divide-rule-on-ink border-t border-rule-on-ink pt-3">
+        <div className="pr-3">
+          <dt className="text-xs text-on-ink-2">Pago</dt>
+          <dd className="mt-0.5 font-semibold tabular-nums">{money(totals.paid)}</dd>
+        </div>
+        <div className="px-3">
+          <dt className="text-xs text-on-ink-2">Previsto</dt>
+          <dd className="mt-0.5 font-semibold tabular-nums">{money(totals.planned)}</dd>
+        </div>
+        <div className="pl-3">
+          <dt className="text-xs text-on-ink-2">{travelers > 1 ? `Por pessoa (${travelers})` : "Por pessoa"}</dt>
+          <dd className="mt-0.5 font-semibold tabular-nums">{money(totals.total / travelers)}</dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 
 function BudgetSettings({ trip, onDone }: { trip: Trip; onDone: () => void }) {
   const utils = trpc.useUtils();
-  const [budgetInput, setBudgetInput] = useState(
-    trip.budget != null ? String(trip.budget).replace(".", ",") : ""
-  );
+  const [budgetInput, setBudgetInput] = useState(trip.budget != null ? String(trip.budget).replace(".", ",") : "");
   const [currency, setCurrency] = useState<Currency>((trip.currency as Currency) || "EUR");
   const [travelers, setTravelers] = useState(trip.travelers || 1);
 
@@ -312,7 +245,6 @@ function BudgetSettings({ trip, onDone }: { trip: Trip; onDone: () => void }) {
     onSuccess: (updated) => {
       if (updated) utils.trips.get.setData({ tripId: trip.id }, updated);
       utils.trips.list.invalidate();
-      toast.success("Orçamento atualizado");
       onDone();
     },
     onError: () => toast.error("Não foi possível salvar o orçamento"),
@@ -322,27 +254,23 @@ function BudgetSettings({ trip, onDone }: { trip: Trip; onDone: () => void }) {
     e.preventDefault();
     const budget = budgetInput.trim() ? parseMoneyInput(budgetInput) : null;
     if (budgetInput.trim() && budget == null) {
-      toast.error("Digite um valor válido, por exemplo 2.500,00");
+      toast.error("Valor inválido. Use o formato 2.500,00.");
       return;
     }
     updateMutation.mutate({ tripId: trip.id, budget, currency, travelers });
   };
 
   return (
-    <form
-      onSubmit={save}
-      className="space-y-4 rounded-3xl border-2 border-primary/20 bg-card p-4 shadow-soft animate-in fade-in slide-in-from-top-2"
-    >
-      <h3 className="text-base font-bold">Configurar orçamento</h3>
-      <div className="grid grid-cols-[1fr_auto] gap-3">
+    <form onSubmit={save} className="space-y-4 border-b border-rule bg-paper-2 px-4 py-5">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
         <div className="space-y-1.5">
           <Label htmlFor="budget-total">Orçamento total</Label>
           <MoneyInput id="budget-total" currency={currency} value={budgetInput} onChange={setBudgetInput} placeholder="2.500,00" />
         </div>
         <div className="space-y-1.5">
-          <Label>Moeda</Label>
+          <Label htmlFor="budget-currency">Moeda</Label>
           <Select value={currency} onValueChange={(v) => setCurrency(v as Currency)}>
-            <SelectTrigger className="h-11 w-[132px] rounded-xl">
+            <SelectTrigger id="budget-currency" className="w-[8.5rem]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -355,18 +283,15 @@ function BudgetSettings({ trip, onDone }: { trip: Trip; onDone: () => void }) {
           </Select>
         </div>
       </div>
-      <div className="flex items-center justify-between">
-        <div>
-          <Label>Viajantes</Label>
-          <p className="text-xs text-muted-foreground">Usado para dividir o total por pessoa</p>
-        </div>
+      <div className="flex items-center justify-between gap-4">
+        <span className="text-sm font-semibold text-ink-2">Viajantes</span>
         <Stepper value={travelers} min={1} max={50} onChange={setTravelers} label="viajantes" />
       </div>
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" className="rounded-xl" onClick={onDone}>
+        <Button variant="ghost" onClick={onDone}>
           Cancelar
         </Button>
-        <Button type="submit" className="rounded-xl" disabled={updateMutation.isPending}>
+        <Button type="submit" variant="outline" disabled={updateMutation.isPending}>
           Salvar
         </Button>
       </div>
@@ -374,15 +299,7 @@ function BudgetSettings({ trip, onDone }: { trip: Trip; onDone: () => void }) {
   );
 }
 
-function AddExpenseForm({
-  tripId,
-  currency,
-  onAdded,
-}: {
-  tripId: number;
-  currency: string;
-  onAdded: () => void;
-}) {
+function AddExpenseForm({ tripId, currency, onAdded }: { tripId: number; currency: string; onAdded: () => void }) {
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState<ExpenseCategory>("accommodation");
@@ -402,92 +319,65 @@ function AddExpenseForm({
     e.preventDefault();
     const value = parseMoneyInput(amount);
     if (!title.trim()) {
-      toast.error("Dê um nome para a despesa");
+      toast.error("Falta a descrição.");
       return;
     }
     if (value == null || value <= 0) {
-      toast.error("Digite um valor maior que zero");
+      toast.error("O valor precisa ser maior que zero.");
       return;
     }
     addMutation.mutate({ tripId, title: title.trim(), amount: value, category, isPaid });
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3 rounded-3xl border bg-card p-4 shadow-soft">
-      <h3 className="text-base font-bold">Nova despesa</h3>
+    <form onSubmit={submit} className="space-y-3 px-4 pt-8">
+      <h2>Nova despesa</h2>
       <div className="flex gap-2">
         <Input
           aria-label="Descrição da despesa"
-          placeholder="Ex: Hotel em Palermo"
+          placeholder="Hotel em Palermo"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          className="h-11 flex-1 rounded-xl"
+          className="flex-1"
         />
-        <MoneyInput
-          aria-label="Valor"
-          currency={currency}
-          value={amount}
-          onChange={setAmount}
-          placeholder="0,00"
-          className="w-32"
-        />
+        <MoneyInput aria-label="Valor" currency={currency} value={amount} onChange={setAmount} placeholder="0,00" className="w-32" />
       </div>
-      <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Categoria">
-        {EXPENSE_CATEGORIES.map((c) => {
-          const meta = CATEGORY_META[c];
-          const active = c === category;
-          return (
-            <button
-              key={c}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => setCategory(c)}
-              className={cn(
-                "flex items-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition-all",
-                active ? "border-primary bg-violet-50 text-primary shadow-sm" : "text-muted-foreground hover:border-primary/40"
-              )}
-            >
-              <span className={cn("grid size-6 shrink-0 place-items-center rounded-lg", meta.tint)}>
-                <meta.icon className="size-3.5" />
-              </span>
-              <span className="truncate">{meta.label}</span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-          <Switch checked={isPaid} onCheckedChange={setIsPaid} />
-          Já está pago
+      <div className="flex flex-wrap items-center gap-3">
+        <Select value={category} onValueChange={(v) => setCategory(v as ExpenseCategory)}>
+          <SelectTrigger aria-label="Categoria" className="w-[9.5rem]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {EXPENSE_CATEGORIES.map((c) => (
+              <SelectItem key={c} value={c}>
+                {CATEGORY_META[c].label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <label className="flex items-center gap-2 text-sm font-semibold text-ink-2">
+          <Switch checked={isPaid} onCheckedChange={setIsPaid} aria-label="Já pago" />
+          Pago
         </label>
-        <Button type="submit" className="h-10 rounded-xl" disabled={addMutation.isPending}>
-          <Plus /> Adicionar
+        <Button type="submit" className="ml-auto" disabled={addMutation.isPending}>
+          Adicionar
         </Button>
       </div>
     </form>
   );
 }
 
-function ExpenseRow({
-  expense,
-  currency,
-  onChanged,
-}: {
-  expense: Expense;
-  currency: string;
-  onChanged: () => void;
-}) {
+function ExpenseRow({ expense, currency, onChanged }: { expense: Expense; currency: string; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState<ExpenseCategory>("other");
-  const meta = categoryMeta(expense.category);
+  const meta = CATEGORY_META[categoryKey(expense.category)];
 
   const startEditing = () => {
     setTitle(expense.title);
     setAmount(String(expense.amount).replace(".", ","));
-    setCategory(categoryMetaKey(expense.category));
+    setCategory(categoryKey(expense.category));
     setEditing(true);
   };
 
@@ -499,10 +389,7 @@ function ExpenseRow({
     onError: () => toast.error("Não foi possível salvar"),
   });
   const deleteMutation = trpc.budget.deleteExpense.useMutation({
-    onSuccess: () => {
-      toast.success("Despesa removida", { description: expense.title });
-      onChanged();
-    },
+    onSuccess: onChanged,
     onError: () => toast.error("Não foi possível remover"),
   });
 
@@ -511,19 +398,19 @@ function ExpenseRow({
       e.preventDefault();
       const value = parseMoneyInput(amount);
       if (!title.trim() || value == null || value <= 0) {
-        toast.error("Preencha a descrição e um valor maior que zero");
+        toast.error("Preencha a descrição e um valor maior que zero.");
         return;
       }
       updateMutation.mutate({ id: expense.id, title: title.trim(), amount: value, category });
     };
     return (
-      <li>
-        <form onSubmit={save} className="space-y-2 rounded-2xl border-2 border-primary/30 bg-violet-50/60 p-3">
-          <Input aria-label="Descrição" value={title} onChange={(e) => setTitle(e.target.value)} className="h-10 rounded-xl bg-card" />
+      <li className="bg-paper-2 px-4 py-3">
+        <form onSubmit={save} className="space-y-2">
+          <Input aria-label="Descrição" value={title} onChange={(e) => setTitle(e.target.value)} />
           <div className="flex gap-2">
             <MoneyInput aria-label="Valor" currency={currency} value={amount} onChange={setAmount} className="flex-1" />
             <Select value={category} onValueChange={(v) => setCategory(v as ExpenseCategory)}>
-              <SelectTrigger className="h-11 w-[140px] rounded-xl bg-card">
+              <SelectTrigger aria-label="Categoria" className="w-[9.5rem]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -537,20 +424,19 @@ function ExpenseRow({
           </div>
           <div className="flex items-center justify-between">
             <Button
-              type="button"
               variant="ghost"
               size="sm"
-              className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"
+              className="text-error hover:text-error"
               onClick={() => deleteMutation.mutate({ id: expense.id })}
               disabled={deleteMutation.isPending}
             >
               <Trash2 /> Excluir
             </Button>
             <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" className="rounded-xl bg-card" onClick={() => setEditing(false)}>
+              <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" size="sm" className="rounded-xl" disabled={updateMutation.isPending}>
+              <Button type="submit" variant="outline" size="sm" disabled={updateMutation.isPending}>
                 Salvar
               </Button>
             </div>
@@ -561,42 +447,32 @@ function ExpenseRow({
   }
 
   return (
-    <li
-      onClick={startEditing}
-      className="flex cursor-pointer items-center gap-3 rounded-2xl border bg-card p-3 shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-md"
-    >
-      <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", meta.tint)}>
-        <meta.icon className="size-5" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold">{expense.title}</p>
-        <p className="text-xs text-muted-foreground">{meta.label}</p>
-      </div>
-      <div className="flex shrink-0 flex-col items-end gap-1">
-        <p className="font-display text-[15px] font-bold tabular-nums">{formatMoney(expense.amount, currency)}</p>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            updateMutation.mutate({ id: expense.id, isPaid: !expense.isPaid });
-          }}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors",
-            expense.isPaid
-              ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
-              : "border border-amber-300 text-amber-700 hover:bg-amber-50"
-          )}
-        >
-          {expense.isPaid ? <Check className="size-3" /> : null}
-          {expense.isPaid ? "Pago" : "Previsto"}
-        </button>
-      </div>
+    <li className="flex items-center gap-3 px-4 py-2.5 transition-colors duration-(--dur-micro) hover:bg-paper-2">
+      <button type="button" onClick={startEditing} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={`Editar ${expense.title}`}>
+        <meta.icon className="size-4 shrink-0 text-ink-3" aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold">{expense.title}</span>
+          <span className="small-print">{meta.label}</span>
+        </span>
+        <span className="text-sm font-semibold tabular-nums">{formatMoney(expense.amount, currency)}</span>
+      </button>
+      <Button
+        variant={expense.isPaid ? "ghost" : "outline"}
+        size="sm"
+        aria-pressed={expense.isPaid}
+        className="w-[6.5rem]"
+        onClick={() => updateMutation.mutate({ id: expense.id, isPaid: !expense.isPaid })}
+      >
+        {expense.isPaid ? (
+          <>
+            <Check className="text-confirmed" /> Pago
+          </>
+        ) : (
+          "Previsto"
+        )}
+      </Button>
     </li>
   );
-}
-
-function categoryMetaKey(category: string): ExpenseCategory {
-  return (EXPENSE_CATEGORIES as readonly string[]).includes(category) ? (category as ExpenseCategory) : "other";
 }
 
 function MoneyInput({
@@ -613,16 +489,14 @@ function MoneyInput({
 } & Omit<React.ComponentProps<"input">, "value" | "onChange">) {
   return (
     <div className={cn("relative", className)}>
-      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted-foreground">
-        {currencySymbol(currency)}
-      </span>
+      <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-ink-3">{currencySymbol(currency)}</span>
       <Input
         {...props}
         inputMode="decimal"
         autoComplete="off"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-11 rounded-xl pl-10 text-right font-semibold tabular-nums"
+        className="pl-9 text-right font-semibold tabular-nums"
       />
     </div>
   );

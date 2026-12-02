@@ -73,36 +73,35 @@ export function formatDateRange(start?: string | null, end?: string | null) {
   if (!end || end === start) return `${s.getDate()} ${month(s)}${year(s)}`;
   const e = parseIsoDate(end);
   if (s.getMonth() === e.getMonth() && s.getFullYear() === e.getFullYear()) {
-    return `${s.getDate()}–${e.getDate()} ${month(e)}${year(e)}`;
+    return `${s.getDate()} a ${e.getDate()} ${month(e)}${year(e)}`;
   }
-  return `${s.getDate()} ${month(s)}${s.getFullYear() !== e.getFullYear() ? year(s) : ""} – ${e.getDate()} ${month(e)}${year(e)}`;
+  return `${s.getDate()} ${month(s)}${s.getFullYear() !== e.getFullYear() ? year(s) : ""} a ${e.getDate()} ${month(e)}${year(e)}`;
 }
 
-export type Countdown = { label: string; tone: "upcoming" | "soon" | "now" | "past" };
-
-export function tripCountdown(start?: string | null, end?: string | null): Countdown | null {
+export function tripCountdown(start?: string | null, end?: string | null) {
   if (!start) return null;
   const today = parseIsoDate(todayIso()).getTime();
   const startDay = parseIsoDate(start).getTime();
   const endDay = parseIsoDate(end || start).getTime();
   const days = Math.round((startDay - today) / 86_400_000);
-  if (today > endDay) return { label: "Viagem concluída", tone: "past" };
-  if (days <= 0) return { label: "Em andamento", tone: "now" };
-  if (days === 1) return { label: "É amanhã!", tone: "soon" };
-  return { label: `Faltam ${days} dias`, tone: days <= 14 ? "soon" : "upcoming" };
+  if (today > endDay) return "Viagem concluída";
+  if (days <= 0) return "Em andamento";
+  if (days === 1) return "Amanhã";
+  return `Faltam ${days} dias`;
 }
 
-const TRIP_GRADIENTS = [
-  "from-violet-600 via-purple-600 to-fuchsia-500",
-  "from-indigo-600 via-violet-600 to-purple-500",
-  "from-fuchsia-600 via-purple-600 to-pink-500",
-  "from-purple-700 via-violet-600 to-sky-500",
-  "from-violet-700 via-fuchsia-600 to-orange-400",
-  "from-purple-600 via-indigo-500 to-cyan-500",
-];
+const NBSP = " ";
 
-export function tripGradient(tripId: number) {
-  return TRIP_GRADIENTS[tripId % TRIP_GRADIENTS.length];
+export function formatDistance(meters: number) {
+  if (meters < 1000) return `${Math.round(meters)}${NBSP}m`;
+  return `${(meters / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}${NBSP}km`;
+}
+
+export function formatDuration(seconds: number) {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes}${NBSP}min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}${NBSP}h ${String(minutes % 60).padStart(2, "0")}${NBSP}min`;
 }
 
 export function pluralize(count: number, singular: string, plural: string) {

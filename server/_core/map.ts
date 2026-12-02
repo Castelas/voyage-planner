@@ -93,6 +93,135 @@ export async function makeRequest<T = unknown>(
 }
 
 // ============================================================================
+// Place search and routes
+// ============================================================================
+//
+// With a project's own key these use Places API (New) and the Routes API: new
+// Google Cloud projects cannot enable the legacy Places and Directions APIs.
+// The Forge proxy keeps the legacy endpoints it was built on.
+
+export type PlaceSearchResult = {
+  placeId: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  rating?: number;
+  category?: string;
+};
+
+export type RouteResult = { polyline: string; distanceMeters: number; durationSeconds: number };
+
+async function googlePost<T>(url: string, fieldMask: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": ENV.googleMapsApiKey,
+      "X-Goog-FieldMask": fieldMask,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`Google request failed (${response.status}): ${await response.text()}`);
+  }
+  return (await response.json()) as T;
+}
+
+export async function searchPlaces(query: string): Promise<PlaceSearchResult[]> {
+  if (ENV.googleMapsApiKey) {
+    const data = await googlePost<{
+      places?: Array<{
+        id: string;
+        displayName?: { text: string };
+        formattedAddress?: string;
+        location?: { latitude: number; longitude: number };
+        rating?: number;
+        primaryType?: string;
+      }>;
+    }>(
+      "https://places.googleapis.com/v1/places:searchText",
+      "places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.primaryType",
+      { textQuery: query, languageCode: "pt-BR", pageSize: 8 }
+    );
+    return (data.places ?? [])
+      .filter((p) => p.location)
+      .map((p) => ({
+        placeId: p.id,
+        name: p.displayName?.text ?? "",
+        address: p.formattedAddress ?? "",
+        lat: p.location!.latitude,
+        lng: p.location!.longitude,
+        rating: p.rating,
+        category: p.primaryType,
+      }));
+  }
+
+  const data = await makeRequest<PlacesSearchResult>("/maps/api/place/textsearch/json", {
+    query,
+    language: "pt",
+  });
+  if (data.status !== "OK" && data.status !== "ZERO_RESULTS") {
+    throw new Error(`Places API error: ${data.status}`);
+  }
+  return (data.results ?? []).slice(0, 8).map((r) => ({
+    placeId: r.place_id,
+    name: r.name,
+    address: r.formatted_address,
+    lat: r.geometry.location.lat,
+    lng: r.geometry.location.lng,
+    rating: r.rating,
+    category: r.types?.[0],
+  }));
+}
+
+export async function computeRoute(points: LatLng[]): Promise<RouteResult | null> {
+  if (points.length < 2) return null;
+
+  if (ENV.googleMapsApiKey) {
+    const waypoint = (p: LatLng) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } });
+    const data = await googlePost<{
+      routes?: Array<{ distanceMeters?: number; duration?: string; polyline?: { encodedPolyline?: string } }>;
+    }>(
+      "https://routes.googleapis.com/directions/v2:computeRoutes",
+      "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline",
+      {
+        origin: waypoint(points[0]),
+        destination: waypoint(points[points.length - 1]),
+        intermediates: points.slice(1, -1).map(waypoint),
+        travelMode: "DRIVE",
+        languageCode: "pt-BR",
+        units: "METRIC",
+      }
+    );
+    const route = data.routes?.[0];
+    if (!route?.polyline?.encodedPolyline) return null;
+    return {
+      polyline: route.polyline.encodedPolyline,
+      distanceMeters: route.distanceMeters ?? 0,
+      durationSeconds: Number.parseInt(route.duration ?? "0", 10) || 0,
+    };
+  }
+
+  const params: Record<string, string> = {
+    origin: `${points[0].lat},${points[0].lng}`,
+    destination: `${points[points.length - 1].lat},${points[points.length - 1].lng}`,
+    mode: "driving",
+    language: "pt",
+  };
+  const middle = points.slice(1, -1).map((p) => `${p.lat},${p.lng}`).join("|");
+  if (middle) params.waypoints = middle;
+  const data = await makeRequest<DirectionsResult>("/maps/api/directions/json", params);
+  const route = data.routes?.[0];
+  if (data.status !== "OK" || !route) return null;
+  return {
+    polyline: route.overview_polyline.points,
+    distanceMeters: route.legs.reduce((sum, l) => sum + l.distance.value, 0),
+    durationSeconds: route.legs.reduce((sum, l) => sum + l.duration.value, 0),
+  };
+}
+
+// ============================================================================
 // Type Definitions
 // ============================================================================
 

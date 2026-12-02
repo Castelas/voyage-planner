@@ -53,7 +53,9 @@ function Textarea({
     <textarea
       data-slot="textarea"
       className={cn(
-        "border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 flex field-sizing-content min-h-16 w-full rounded-md border bg-transparent px-3 py-2 text-base shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+        "flex min-h-24 w-full resize-y border border-input bg-paper-2 px-3 py-2 text-base text-ink transition-[background-color,border-color] duration-(--dur-micro) placeholder:text-ink-3 hover:bg-paper md:text-sm",
+        "outline-2 -outline-offset-3 outline-transparent focus-visible:border-ink-2 focus-visible:outline-focus",
+        "disabled:cursor-not-allowed disabled:opacity-55 aria-invalid:border-error",
         className
       )}
       onCompositionStart={handleCompositionStart}
