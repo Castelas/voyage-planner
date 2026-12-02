@@ -66,6 +66,10 @@ async function startServer() {
     createExpressMiddleware({
       router: appRouter,
       createContext,
+      // Expected errors (wrong password, not found) stay quiet; anything unexpected goes to the host's logs.
+      onError: ({ error, path }) => {
+        if (error.code === "INTERNAL_SERVER_ERROR") console.error(`[API] ${path ?? "request"} failed:`, error.cause ?? error);
+      },
     })
   );
   // development mode uses Vite, production mode uses static files

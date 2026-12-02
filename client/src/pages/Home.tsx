@@ -147,6 +147,9 @@ function authErrorMessage(error: unknown) {
       return "O site está sem banco de dados.";
     case "BAD_REQUEST":
       return "Confira o e-mail e a senha.";
+    case "NOT_FOUND":
+      // The page is newer than the server answering it: a deploy is still switching over.
+      return "O site está sendo atualizado. Tente de novo em 1 minuto.";
     default:
       return "Não foi possível entrar agora.";
   }

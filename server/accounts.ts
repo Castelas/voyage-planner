@@ -44,12 +44,13 @@ async function requireDatabase() {
   }
 }
 
-async function startSession(ctx: TrpcContext, user: User) {
-  // The session check rejects tokens without a name, so fall back to the email.
-  const token = await sdk.createSessionToken(user.openId, {
-    name: user.name || user.email || "Viajante",
-    expiresInMs: ONE_YEAR_MS,
-  });
+// The session check rejects tokens without a name, so callers fall back to the email.
+// Signing fails without JWT_SECRET; sign-up does it before saving anything.
+function sessionToken(openId: string, name: string) {
+  return sdk.createSessionToken(openId, { name, expiresInMs: ONE_YEAR_MS });
+}
+
+function setSessionCookie(ctx: TrpcContext, token: string) {
   ctx.res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(ctx.req), maxAge: ONE_YEAR_MS });
 }
 
@@ -69,13 +70,16 @@ export async function registerAccount(ctx: TrpcContext, input: { name: string; e
   // The first account takes over the trips made with the old shared password.
   const legacy = await db.getUserByOpenId(LEGACY_ADMIN_OPEN_ID);
   const takeOver = legacy && !legacy.passwordHash && !(await db.hasPasswordAccounts());
+  const openId = takeOver ? legacy.openId : `u_${randomUUID()}`;
+  const token = await sessionToken(openId, input.name);
+
   let userId: number;
   try {
     if (takeOver) {
       await db.convertToPasswordUser(legacy.id, account);
       userId = legacy.id;
     } else {
-      userId = await db.createPasswordUser({ ...account, openId: `u_${randomUUID()}` });
+      userId = await db.createPasswordUser({ ...account, openId });
     }
   } catch (error) {
     if (isDuplicateEntry(error)) throw emailTaken();
@@ -85,7 +89,7 @@ export async function registerAccount(ctx: TrpcContext, input: { name: string; e
   await db.acceptInvites(input.email, userId);
   const user = await db.getUserById(userId);
   if (!user) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Account not saved" });
-  await startSession(ctx, user);
+  setSessionCookie(ctx, token);
   return publicUser(user);
 }
 
@@ -99,7 +103,8 @@ export async function signIn(ctx: TrpcContext, input: { email: string; password:
     throw new TRPCError({ code: "UNAUTHORIZED", message: "Wrong email or password" });
   }
   failures.delete(input.email);
+  const token = await sessionToken(user.openId, user.name || user.email || "Viajante");
   await db.upsertUser({ openId: user.openId, lastSignedIn: new Date() });
-  await startSession(ctx, user);
+  setSessionCookie(ctx, token);
   return publicUser(user);
 }
