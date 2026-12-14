@@ -40,6 +40,8 @@ function CitiesForm({ tripId, days, onDone }: { tripId: number; days: Day[]; onD
   const save = trpc.itinerary.setCities.useMutation({
     onSuccess: (updated) => {
       utils.itinerary.getDays.setData({ tripId }, updated);
+      // New city names are looked up for the map on the next read.
+      utils.itinerary.cityPlaces.invalidate({ tripId });
       onDone();
     },
     onError: () => toast.error("Não foi possível salvar as cidades"),

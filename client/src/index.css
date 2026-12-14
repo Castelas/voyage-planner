@@ -176,6 +176,31 @@
     background: var(--color-signal);
     color: var(--color-signal-ink);
   }
+  /* Cities of the itinerary: a round plum badge with the first day there, unlike the teardrop place pins. */
+  .city-pin {
+    display: inline-grid;
+    place-items: center;
+    min-width: 32px;
+    height: 32px;
+    padding: 0 7px;
+    border: 2px solid var(--color-paper-2);
+    border-radius: var(--radius-pill);
+    background: var(--color-signal);
+    color: var(--color-signal-ink);
+    box-shadow:
+      0 0 0 1.5px var(--color-signal),
+      -2px 2px 0 1.5px color-mix(in oklab, var(--color-ink) 30%, transparent);
+    font: 600 14px/1 var(--font-body);
+    font-variant-numeric: tabular-nums;
+  }
+  .city-pin--sm {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-width: 1.5px;
+    box-shadow: none;
+    font-size: 10px;
+  }
   .marker {
     cursor: pointer;
     transform-origin: bottom center;

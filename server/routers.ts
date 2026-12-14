@@ -25,6 +25,8 @@ import {
   updateItineraryDay,
   setDayCities,
   getFlightsByTrip,
+  getTripCities,
+  saveTripCity,
   replaceFlights,
   getDayWithAttractionsV2,
   addAttractionToDayV2,
@@ -57,7 +59,15 @@ import {
   deletePackingItem,
   setAllPackingItemsPacked,
 } from "./db";
-import { airportSearchAvailable, computeRoute, mapsConfigured, searchAirports, searchPlaces } from "./_core/map";
+import {
+  computeRoute,
+  findCity,
+  mapsConfigured,
+  placesSearchAvailable,
+  searchAirports,
+  searchPlaces,
+} from "./_core/map";
+import { cityKey } from "@shared/cities";
 import { publicUser, registerAccount, signIn } from "./accounts";
 import type { Trip } from "../drizzle/schema";
 import { flightAirport, flightsFor, flightWhen } from "@shared/flights";
@@ -393,6 +403,32 @@ const itineraryRouter = router({
       return getDaysByTrip(input.tripId);
     }),
 
+  // Where the trip's cities are on the map. Cities not looked up yet are looked up once (when a
+  // Google key is set); a failed request is not stored, so it is tried again next time.
+  cityPlaces: protectedProcedure
+    .input(z.object({ tripId: z.number() }))
+    .query(async ({ input, ctx }) => {
+      const { trip } = await requireTrip(input.tripId, ctx.user.id);
+      let places = await getTripCities(trip.id);
+      if (placesSearchAvailable()) {
+        const known = new Set(places.map((place) => place.nameKey));
+        const missing = new Map<string, string>();
+        for (const day of await getDaysByTrip(trip.id)) {
+          if (day.city && !known.has(cityKey(day.city))) missing.set(cityKey(day.city), day.city);
+        }
+        for (const [nameKey, name] of Array.from(missing).slice(0, 15)) {
+          try {
+            const hit = await findCity(name, trip.location);
+            await saveTripCity({ tripId: trip.id, nameKey, ...(hit ?? {}) });
+          } catch (err) {
+            console.error("findCity error:", err);
+          }
+        }
+        if (missing.size > 0) places = await getTripCities(trip.id);
+      }
+      return places.map(({ nameKey, address, lat, lng }) => ({ nameKey, address, lat, lng }));
+    }),
+
   reorder: protectedProcedure
     .input(
       z.object({
@@ -473,7 +509,7 @@ const flightsRouter = router({
   searchAirports: protectedProcedure
     .input(z.object({ query: z.string().trim().min(2).max(80) }))
     .query(async ({ input }) => {
-      if (!airportSearchAvailable()) return { available: false, airports: [] };
+      if (!placesSearchAvailable()) return { available: false, airports: [] };
       try {
         return { available: true, airports: await searchAirports(input.query) };
       } catch (err) {

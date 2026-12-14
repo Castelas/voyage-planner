@@ -38,6 +38,63 @@ export function propagateCity(cities: string[], index: number, value: string): s
   return next;
 }
 
+/** One key for "Málaga", "malaga " and "MALAGA", to store and find a city's place. */
+export function cityKey(name: string) {
+  return name
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+export type CityPlace = { nameKey: string; address: string | null; lat: number | null; lng: number | null };
+export type CityMarker = {
+  key: string;
+  city: string;
+  /** The first day the trip reaches the city. */
+  label: number;
+  /** "dias 1 a 3", plus later stays in the same city. */
+  ranges: string[];
+  address: string | null;
+  lat: number;
+  lng: number;
+};
+
+/**
+ * What the map draws for the cities: one marker per city, numbered with the first day there, and
+ * the points of the dashed line that follows the trip from city to city in day order. Cities not
+ * found on the map are left out.
+ */
+export function cityMap(days: { dayNumber: number; city: string | null }[], places: CityPlace[]) {
+  const located = new Map(places.filter((p) => p.lat != null && p.lng != null).map((p) => [p.nameKey, p]));
+  const legs = cityRuns(days).flatMap((run) => {
+    const place = located.get(cityKey(run.city));
+    return place ? [{ ...run, key: place.nameKey, address: place.address, lat: place.lat!, lng: place.lng! }] : [];
+  });
+
+  const markers = new Map<string, CityMarker>();
+  for (const leg of legs) {
+    const range = formatDayRange(leg.firstDay, leg.lastDay);
+    const marker = markers.get(leg.key);
+    if (marker) marker.ranges.push(range);
+    else
+      markers.set(leg.key, {
+        key: leg.key,
+        city: leg.city,
+        label: leg.firstDay,
+        ranges: [range],
+        address: leg.address,
+        lat: leg.lat,
+        lng: leg.lng,
+      });
+  }
+  const path = legs
+    .filter((leg, i) => i === 0 || leg.key !== legs[i - 1].key)
+    .map((leg) => ({ lat: leg.lat, lng: leg.lng }));
+  return { markers: Array.from(markers.values()), path: path.length > 1 ? path : [] };
+}
+
 /** Each city once, first spelling kept, for suggestions. */
 export function distinctCities(cities: (string | null | undefined)[]): string[] {
   const seen: string[] = [];

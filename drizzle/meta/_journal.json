@@ -64,6 +64,13 @@
       "when": 1797276588771,
       "tag": "0008_flight_airport",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1797277205410,
+      "tag": "0009_trip_cities",
+      "breakpoints": true
     }
   ]
 }

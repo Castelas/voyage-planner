@@ -291,5 +291,24 @@ export const flights = mysqlTable("flights", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+// Where each city typed in the itinerary is on the map, looked up once per trip. A row with no
+// coordinates means the lookup found nothing, so it is not repeated.
+export const tripCities = mysqlTable("trip_cities", {
+  id: int("id").autoincrement().primaryKey(),
+  tripId: int("tripId")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  nameKey: varchar("nameKey", { length: 120 }).notNull(),
+  address: varchar("address", { length: 255 }),
+  lat: double("lat"),
+  lng: double("lng"),
+  placeId: varchar("placeId", { length: 255 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  uniqueTripCity: unique("unique_trip_city").on(table.tripId, table.nameKey),
+}));
+
+export type TripCity = typeof tripCities.$inferSelect;
+
 export type Flight = typeof flights.$inferSelect;
 export type InsertFlight = typeof flights.$inferInsert;

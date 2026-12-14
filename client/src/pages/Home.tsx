@@ -35,6 +35,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatDateRange, formatDistance, pluralize, todayIso, tripCountdown } from "@/lib/format";
+import { cityMap } from "@shared/cities";
 
 type Attraction = RouterOutputs["attractions"]["listByTrip"][number];
 type Trip = NonNullable<RouterOutputs["trips"]["get"]>;
@@ -280,6 +281,12 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
   const tripQuery = trpc.trips.get.useQuery({ tripId }, { retry: false });
   const { data: attractions = [], isLoading: attractionsLoading } = trpc.attractions.listByTrip.useQuery({ tripId });
   const { data: days = [], isLoading: daysLoading } = trpc.itinerary.getDays.useQuery({ tripId });
+  // Where the itinerary's cities are; the server looks new ones up the first time they are asked for.
+  const { data: cityPlaces } = trpc.itinerary.cityPlaces.useQuery(
+    { tripId },
+    { enabled: days.some((day) => day.city), staleTime: 60_000 }
+  );
+  const cities = useMemo(() => cityMap(days, cityPlaces ?? []), [days, cityPlaces]);
   const { data: schedule = [], isLoading: scheduleLoading } = trpc.itinerary.getSchedule.useQuery({ tripId });
 
   useEffect(() => {
@@ -526,6 +533,8 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
               selectedDayAttractions={selectedDayAttractions}
               selectedDayAccommodationId={activeDay?.accommodationId}
               directionsPolyline={route?.polyline}
+              cityMarkers={cities.markers}
+              cityPath={cities.path}
               onAttractionClick={handleMarkerClick}
             />
           )}
@@ -552,7 +561,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
             </div>
           )}
 
-          <MapLegend showRoute={!!route} />
+          <MapLegend showRoute={!!route} showCities={cities.markers.length > 0} showLegs={cities.path.length > 1} />
         </main>
       </div>
 
@@ -751,7 +760,7 @@ function AttractionsView({
   );
 }
 
-function MapLegend({ showRoute }: { showRoute: boolean }) {
+function MapLegend({ showRoute, showCities, showLegs }: { showRoute: boolean; showCities: boolean; showLegs: boolean }) {
   const items = [
     { label: "Ideia", tone: "pin--idea", glyph: "★" },
     { label: "Confirmada", tone: "pin--confirmed", glyph: "✓" },
@@ -768,6 +777,20 @@ function MapLegend({ showRoute }: { showRoute: boolean }) {
             {item.label}
           </li>
         ))}
+        {showCities && (
+          <li className="flex items-center gap-2">
+            <span className="city-pin city-pin--sm" aria-hidden="true">
+              1
+            </span>
+            Dia de chegada na cidade
+          </li>
+        )}
+        {showLegs && (
+          <li className="flex items-center gap-2">
+            <span className="w-[18px] border-t-2 border-dashed border-signal" aria-hidden="true" />
+            Deslocamento
+          </li>
+        )}
         {showRoute && (
           <li className="flex items-center gap-2">
             <span className="h-1 w-[18px] bg-signal" aria-hidden="true" />

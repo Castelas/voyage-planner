@@ -181,8 +181,41 @@ export async function searchPlaces(query: string): Promise<PlaceSearchResult[]> 
 }
 
 /** Only for keys of the project's own (Places API (New)); the legacy Forge proxy is not used for this. */
-export function airportSearchAvailable() {
+export function placesSearchAvailable() {
   return Boolean(ENV.googleMapsApiKey);
+}
+
+type PlaceHit = { placeId: string; address: string | null; lat: number; lng: number };
+
+async function firstPlace(textQuery: string, onlyCities: boolean): Promise<PlaceHit | null> {
+  const data = await googlePost<{
+    places?: Array<{ id: string; formattedAddress?: string; location?: { latitude: number; longitude: number } }>;
+  }>("https://places.googleapis.com/v1/places:searchText", "places.id,places.formattedAddress,places.location", {
+    textQuery,
+    ...(onlyCities ? { includedType: "locality", strictTypeFiltering: true } : {}),
+    languageCode: "pt-BR",
+    pageSize: 1,
+  });
+  const place = data.places?.find((p) => p.location);
+  return place
+    ? { placeId: place.id, address: place.formattedAddress ?? null, lat: place.location!.latitude, lng: place.location!.longitude }
+    : null;
+}
+
+/**
+ * Where a city typed in the itinerary is ("Puebla", "Costa del Sol"). The trip's country, when its
+ * place reads like "Andaluzia, Espanha", tells homonyms apart; cities are tried before any place.
+ */
+export async function findCity(name: string, tripLocation?: string | null): Promise<PlaceHit | null> {
+  const country = tripLocation?.includes(",") ? tripLocation.split(",").pop()!.trim() : "";
+  const queries = Array.from(new Set([country ? `${name}, ${country}` : name, name]));
+  for (const onlyCities of [true, false]) {
+    for (const query of queries) {
+      const hit = await firstPlace(query, onlyCities);
+      if (hit) return hit;
+    }
+  }
+  return null;
 }
 
 /** Airports for a city or airport name typed in Portuguese ("Sevilha", "Guarulhos"). */

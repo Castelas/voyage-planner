@@ -23,6 +23,7 @@ import {
   tripCollaborators,
   InsertTripCollaborator,
   tripInvites,
+  tripCities,
   flights,
   Flight,
   InsertFlight,
@@ -611,6 +612,21 @@ export async function getCollaboratorUsers(tripId: number) {
     .innerJoin(users, eq(tripCollaborators.userId, users.id))
     .where(eq(tripCollaborators.tripId, tripId))
     .orderBy(asc(tripCollaborators.id));
+}
+
+// ─── Trip cities on the map ──────────────────────────────────────────────────
+
+export async function getTripCities(tripId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(tripCities).where(eq(tripCities.tripId, tripId));
+}
+
+export async function saveTripCity(row: typeof tripCities.$inferInsert): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  // Two people opening the map at once may look the same city up; the first answer stays.
+  await db.insert(tripCities).values(row).onDuplicateKeyUpdate({ set: { nameKey: row.nameKey } });
 }
 
 // ─── Flights ─────────────────────────────────────────────────────────────────

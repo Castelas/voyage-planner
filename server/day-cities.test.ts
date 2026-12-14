@@ -1,9 +1,103 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { appRouter } from "./routers";
 import { getUserByEmail } from "./db";
 import type { TrpcContext } from "./_core/context";
-import { cityRuns, distinctCities, formatDayRange, propagateCity } from "@shared/cities";
+import { ENV } from "./_core/env";
+import { cityKey, cityMap, cityRuns, distinctCities, formatDayRange, propagateCity } from "@shared/cities";
+
+describe("cities on the map", () => {
+  const puebla = { nameKey: "puebla", address: "Puebla, Pue., México", lat: 19.04, lng: -98.2 };
+  const oaxaca = { nameKey: "oaxaca", address: "Oaxaca de Juárez, Oax., México", lat: 17.07, lng: -96.72 };
+
+  it("numbers each city with its first day and joins them in day order", () => {
+    const days = [1, 2, 3, 4, 5, 6, 7].map((dayNumber) => ({
+      dayNumber,
+      city: dayNumber <= 3 ? "Puebla" : dayNumber <= 6 ? "Oaxaca" : "Lugar sem mapa",
+    }));
+    const { markers, path } = cityMap(days, [puebla, oaxaca, { nameKey: "lugar sem mapa", address: null, lat: null, lng: null }]);
+    expect(markers.map((m) => [m.city, m.label, m.ranges])).toEqual([
+      ["Puebla", 1, ["dias 1 a 3"]],
+      ["Oaxaca", 4, ["dias 4 a 6"]],
+    ]);
+    expect(path).toEqual([
+      { lat: 19.04, lng: -98.2 },
+      { lat: 17.07, lng: -96.72 },
+    ]);
+  });
+
+  it("keeps the first day of a city visited twice and draws the way back", () => {
+    const days = ["Puebla", "Puebla", "Oaxaca", "PUEBLA"].map((city, i) => ({ dayNumber: i + 1, city }));
+    const { markers, path } = cityMap(days, [puebla, oaxaca]);
+    expect(markers.map((m) => [m.city, m.label, m.ranges])).toEqual([
+      ["Puebla", 1, ["dias 1 e 2", "dia 4"]],
+      ["Oaxaca", 3, ["dia 3"]],
+    ]);
+    expect(path).toHaveLength(3);
+    expect(cityMap([{ dayNumber: 1, city: "Puebla" }], [puebla]).path).toEqual([]);
+    expect(cityKey("  Málaga ")).toBe("malaga");
+  });
+});
+
+describe("locating cities", () => {
+  afterEach(() => {
+    ENV.googleMapsApiKey = "";
+    vi.restoreAllMocks();
+  });
+
+  it("does nothing without a Google key", async () => {
+    const owner = await account("Ari");
+    const { tripId, days } = await tripWithDays(owner, 1);
+    await owner.caller.itinerary.setCities({ tripId, days: [{ dayId: days[0].id, city: "Puebla" }] });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    expect(await owner.caller.itinerary.cityPlaces({ tripId })).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("looks each city up once, with the trip's country, and retries only failed requests", async () => {
+    const owner = await account("Mel");
+    const trip = await owner.caller.trips.create({ name: "México", location: "Centro, México", numDays: 4 });
+    const days = await owner.caller.itinerary.getDays({ tripId: trip!.id });
+    await owner.caller.itinerary.setCities({
+      tripId: trip!.id,
+      days: ["Puebla", "Puebla", "Lugar Nenhum", "Erro"].map((city, i) => ({ dayId: days[i].id, city })),
+    });
+
+    ENV.googleMapsApiKey = "test-key";
+    const queries: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String((init as RequestInit).body));
+      queries.push(`${body.textQuery}${body.includedType ? ` [${body.includedType}]` : ""}`);
+      if (body.textQuery.startsWith("Erro")) return new Response("API not enabled", { status: 403 });
+      const places = body.textQuery === "Puebla, México"
+        ? [{ id: "p-puebla", formattedAddress: "Puebla, Pue., México", location: { latitude: 19.04, longitude: -98.2 } }]
+        : [];
+      return new Response(JSON.stringify({ places }), { status: 200 });
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const places = await owner.caller.itinerary.cityPlaces({ tripId: trip!.id });
+    expect(places).toEqual(
+      expect.arrayContaining([
+        { nameKey: "puebla", address: "Puebla, Pue., México", lat: 19.04, lng: -98.2 },
+        { nameKey: "lugar nenhum", address: null, lat: null, lng: null },
+      ])
+    );
+    expect(places).toHaveLength(2);
+    expect(queries).toContain("Puebla, México [locality]");
+    expect(queries.filter((q) => q.startsWith("Lugar Nenhum"))).toEqual([
+      "Lugar Nenhum, México [locality]",
+      "Lugar Nenhum [locality]",
+      "Lugar Nenhum, México",
+      "Lugar Nenhum",
+    ]);
+
+    queries.length = 0;
+    await owner.caller.itinerary.cityPlaces({ tripId: trip!.id });
+    expect(queries.every((q) => q.startsWith("Erro"))).toBe(true);
+    expect(queries.length).toBeGreaterThan(0);
+  });
+});
 
 describe("city legs", () => {
   it("fills the empty days after the one typed, and moves a whole leg when one day changes", () => {
