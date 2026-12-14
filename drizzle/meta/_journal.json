@@ -43,6 +43,13 @@
       "when": 1796222596186,
       "tag": "0005_accounts_and_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1797274896152,
+      "tag": "0006_day_city",
+      "breakpoints": true
     }
   ]
 }

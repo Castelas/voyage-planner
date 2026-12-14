@@ -394,6 +394,14 @@ export async function updateItineraryDay(dayId: number, data: Partial<ItineraryD
   await db.update(itineraryDaysV2).set(data).where(eq(itineraryDaysV2.id, dayId));
 }
 
+export async function setDayCities(rows: { dayId: number; city: string | null }[]): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  for (const row of rows) {
+    await db.update(itineraryDaysV2).set({ city: row.city }).where(eq(itineraryDaysV2.id, row.dayId));
+  }
+}
+
 export async function getDayWithAttractionsV2(dayId: number) {
   const db = await getDb();
   if (!db) return null;

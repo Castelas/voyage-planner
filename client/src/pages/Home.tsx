@@ -543,6 +543,7 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
           {activeDay && (
             <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-4 border-2 border-ink bg-paper-2 py-1 pr-1 pl-4 text-sm shadow-card">
               <span className="font-semibold">{activeDay.label || `Dia ${activeDay.dayNumber}`}</span>
+              {activeDay.city && <span className="whitespace-nowrap">{activeDay.city}</span>}
               <span className="whitespace-nowrap text-ink-2">{pluralize(selectedDayAttractions.length, "parada", "paradas")}</span>
               {route && <span className="whitespace-nowrap text-ink-2 tabular-nums">{formatDistance(route.distanceMeters)}</span>}
               <Button variant="ghost" size="icon-sm" aria-label="Fechar rota do dia" onClick={() => setSelectedDayId(null)}>

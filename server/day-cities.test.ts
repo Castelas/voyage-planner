@@ -1,0 +1,116 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { appRouter } from "./routers";
+import { getUserByEmail } from "./db";
+import type { TrpcContext } from "./_core/context";
+import { cityRuns, distinctCities, formatDayRange, propagateCity } from "@shared/cities";
+
+describe("city legs", () => {
+  it("fills the empty days after the one typed, and moves a whole leg when one day changes", () => {
+    let cities = ["", "", "", "", ""];
+    cities = propagateCity(cities, 0, "Sevilha");
+    expect(cities).toEqual(["Sevilha", "Sevilha", "Sevilha", "Sevilha", "Sevilha"]);
+    cities = propagateCity(cities, 2, "Málaga");
+    expect(cities).toEqual(["Sevilha", "Sevilha", "Málaga", "Málaga", "Málaga"]);
+    cities = propagateCity(cities, 4, "Granada");
+    expect(cities).toEqual(["Sevilha", "Sevilha", "Málaga", "Málaga", "Granada"]);
+    // Typing letter by letter keeps the leg together.
+    cities = propagateCity(cities, 2, "Málag");
+    cities = propagateCity(cities, 2, "Málaga ");
+    expect(cities).toEqual(["Sevilha", "Sevilha", "Málaga ", "Málaga ", "Granada"]);
+  });
+
+  it("summarises legs in day order and treats accents and case as the same city", () => {
+    const days = [
+      { dayNumber: 3, city: "malaga" },
+      { dayNumber: 1, city: "Sevilha" },
+      { dayNumber: 2, city: "Sevilha" },
+      { dayNumber: 4, city: "Málaga" },
+      { dayNumber: 5, city: null },
+      { dayNumber: 6, city: "Sevilha" },
+    ];
+    expect(cityRuns(days)).toEqual([
+      { city: "Sevilha", firstDay: 1, lastDay: 2 },
+      { city: "malaga", firstDay: 3, lastDay: 4 },
+      { city: "Sevilha", firstDay: 6, lastDay: 6 },
+    ]);
+    expect([formatDayRange(1, 2), formatDayRange(3, 5), formatDayRange(6, 6)]).toEqual([
+      "dias 1 e 2",
+      "dias 3 a 5",
+      "dia 6",
+    ]);
+    expect(distinctCities(["Sevilha", " sevilha", null, "Málaga", ""])).toEqual(["Sevilha", "Málaga"]);
+  });
+});
+
+const req = { protocol: "https", headers: {} } as TrpcContext["req"];
+
+async function account(name: string) {
+  const email = `${name.toLowerCase()}-${randomUUID().slice(0, 8)}@example.com`;
+  const res = { cookie: () => {} } as unknown as TrpcContext["res"];
+  await appRouter.createCaller({ user: null, req, res }).auth.register({ name, email, password: "senha-secreta" });
+  const user = await getUserByEmail(email);
+  return { email, caller: appRouter.createCaller({ user: user!, req, res: {} as TrpcContext["res"] }) };
+}
+
+async function tripWithDays(owner: Awaited<ReturnType<typeof account>>, numDays = 4) {
+  const trip = await owner.caller.trips.create({ name: "Andaluzia", startDate: "2027-04-10", numDays });
+  const days = await owner.caller.itinerary.getDays({ tripId: trip!.id });
+  return { tripId: trip!.id, days };
+}
+
+describe("day cities", () => {
+  it("saves a city per day, tidied up, and clears it with an empty name", async () => {
+    const owner = await account("Lia");
+    const { tripId, days } = await tripWithDays(owner);
+
+    const saved = await owner.caller.itinerary.setCities({
+      tripId,
+      days: [
+        { dayId: days[0].id, city: "Sevilha" },
+        { dayId: days[1].id, city: "  Sevilha " },
+        { dayId: days[2].id, city: "Costa  del   Sol" },
+      ],
+    });
+    expect(saved.map((d) => d.city)).toEqual(["Sevilha", "Sevilha", "Costa del Sol", null]);
+
+    await owner.caller.itinerary.setCities({ tripId, days: [{ dayId: days[2].id, city: "  " }] });
+    const after = await owner.caller.itinerary.getDays({ tripId });
+    expect(after.map((d) => d.city)).toEqual(["Sevilha", "Sevilha", null, null]);
+  });
+
+  it("refuses a day from another trip and changes nothing", async () => {
+    const owner = await account("Rui");
+    const first = await tripWithDays(owner);
+    const second = await tripWithDays(owner);
+
+    await expect(
+      owner.caller.itinerary.setCities({
+        tripId: first.tripId,
+        days: [
+          { dayId: first.days[0].id, city: "Granada" },
+          { dayId: second.days[0].id, city: "Granada" },
+        ],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await owner.caller.itinerary.getDays({ tripId: first.tripId }))[0].city).toBeNull();
+  });
+
+  it("lets people in the trip set cities and keeps everyone else out", async () => {
+    const owner = await account("Eva");
+    const friend = await account("Leo");
+    const outsider = await account("Ivo");
+    const { tripId, days } = await tripWithDays(owner, 2);
+    await owner.caller.sharing.invite({ tripId, email: friend.email });
+
+    await friend.caller.itinerary.setCities({ tripId, days: [{ dayId: days[1].id, city: "Málaga" }] });
+    expect((await owner.caller.itinerary.getDays({ tripId }))[1].city).toBe("Málaga");
+
+    await expect(
+      outsider.caller.itinerary.setCities({ tripId, days: [{ dayId: days[0].id, city: "Cádiz" }] })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      owner.caller.itinerary.setCities({ tripId, days: [{ dayId: days[0].id, city: "x".repeat(121) }] })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});

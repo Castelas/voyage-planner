@@ -23,6 +23,7 @@ import {
   createItineraryDays,
   getScheduleByTrip,
   updateItineraryDay,
+  setDayCities,
   getDayWithAttractionsV2,
   addAttractionToDayV2,
   removeAttractionFromDayV2,
@@ -363,6 +364,32 @@ const itineraryRouter = router({
       return getScheduleByTrip(input.tripId);
     }),
 
+  // The city of any number of days in one go; an empty name clears it.
+  setCities: protectedProcedure
+    .input(
+      z.object({
+        tripId: z.number(),
+        days: z
+          .array(
+            z.object({
+              dayId: z.number(),
+              city: z.string().trim().max(120).transform((city) => city.replace(/\s+/g, " ")),
+            })
+          )
+          .min(1)
+          .max(100),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      await requireTrip(input.tripId, ctx.user.id);
+      const tripDayIds = new Set((await getDaysByTrip(input.tripId)).map((day) => day.id));
+      if (input.days.some((day) => !tripDayIds.has(day.dayId))) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Day not in this trip" });
+      }
+      await setDayCities(input.days.map((day) => ({ dayId: day.dayId, city: day.city || null })));
+      return getDaysByTrip(input.tripId);
+    }),
+
   reorder: protectedProcedure
     .input(
       z.object({
@@ -416,6 +443,7 @@ const exportRouter = router({
       for (const day of days) {
         content += `## ${day.label || `Dia ${day.dayNumber}`}\n`;
         if (day.date) content += `**Data:** ${day.date}\n`;
+        if (day.city) content += `**Cidade:** ${day.city}\n`;
         if (day.startTime) content += `**Horário:** ${day.startTime} - ${day.endTime || "Aberto"}\n`;
         
         const dayData = await getDayWithAttractionsV2(day.id);

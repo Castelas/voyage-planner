@@ -1,0 +1,1 @@
+ALTER TABLE `itinerary_days_v2` ADD `city` varchar(120);

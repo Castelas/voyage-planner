@@ -91,7 +91,8 @@ export function AccommodationsPanel({
               <li key={day.id} className="flex items-center gap-4 px-4 py-2">
                 <span className="w-8 shrink-0 text-xl font-semibold tabular-nums">{day.dayNumber}</span>
                 <span className="min-w-0 flex-1 text-sm text-ink-2">
-                  {day.date ? formatDayDate(day.date) : day.label || `Dia ${day.dayNumber}`}
+                  <span className="block">{day.date ? formatDayDate(day.date) : day.label || `Dia ${day.dayNumber}`}</span>
+                  {day.city && <span className="small-print block truncate">{day.city}</span>}
                 </span>
                 <Select
                   value={day.accommodationId ? String(day.accommodationId) : NONE}

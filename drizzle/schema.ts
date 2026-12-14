@@ -154,6 +154,8 @@ export const itineraryDaysV2 = mysqlTable("itinerary_days_v2", {
   dayNumber: int("dayNumber").notNull(), // 1-5
   label: varchar("label", { length: 100 }),
   date: varchar("date", { length: 20 }), // ISO date string
+  // Where the group sleeps or spends that day, as typed ("Sevilha"); consecutive days often repeat it.
+  city: varchar("city", { length: 120 }),
   startTime: varchar("startTime", { length: 10 }), // HH:MM
   endTime: varchar("endTime", { length: 10 }), // HH:MM
   accommodationId: int("accommodationId").references(() => attractionsV2.id, { onDelete: "set null" }),
