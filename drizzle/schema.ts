@@ -262,3 +262,27 @@ export const packingItems = mysqlTable("packing_items", {
 
 export type PackingItem = typeof packingItems.$inferSelect;
 export type InsertPackingItem = typeof packingItems.$inferInsert;
+
+// Voos que levam ao destino (arrival) e que saem dele (departure); conexões são mais linhas
+// na mesma direção, na ordem de `position`. Datas e horas no fuso de cada aeroporto.
+export const flights = mysqlTable("flights", {
+  id: int("id").autoincrement().primaryKey(),
+  tripId: int("tripId")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  direction: mysqlEnum("direction", ["arrival", "departure"]).notNull(),
+  position: int("position").default(0).notNull(),
+  flightNumber: varchar("flightNumber", { length: 20 }),
+  airline: varchar("airline", { length: 80 }),
+  fromAirport: varchar("fromAirport", { length: 80 }),
+  toAirport: varchar("toAirport", { length: 80 }),
+  departureDate: varchar("departureDate", { length: 10 }), // ISO date
+  departureTime: varchar("departureTime", { length: 5 }), // HH:MM
+  arrivalDate: varchar("arrivalDate", { length: 10 }),
+  arrivalTime: varchar("arrivalTime", { length: 5 }),
+  bookingCode: varchar("bookingCode", { length: 20 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Flight = typeof flights.$inferSelect;
+export type InsertFlight = typeof flights.$inferInsert;

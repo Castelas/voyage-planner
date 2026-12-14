@@ -24,6 +24,8 @@ import {
   getScheduleByTrip,
   updateItineraryDay,
   setDayCities,
+  getFlightsByTrip,
+  replaceFlights,
   getDayWithAttractionsV2,
   addAttractionToDayV2,
   removeAttractionFromDayV2,
@@ -426,6 +428,65 @@ const itineraryRouter = router({
     }),
 });
 
+// ─── Flights Router ──────────────────────────────────────────────────────────
+
+// Optional free text: tidied, and blank becomes null.
+const optionalText = (max: number, upper = false) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .transform((value) => {
+      const tidy = value.replace(/\s+/g, " ");
+      return (upper ? tidy.toUpperCase() : tidy) || null;
+    })
+    .nullable()
+    .optional();
+const optionalDate = z.union([isoDate, z.literal("")]).nullable().optional().transform((value) => value || null);
+const optionalTime = z
+  .union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), z.literal("")])
+  .nullable()
+  .optional()
+  .transform((value) => value || null);
+
+const flightInput = z.object({
+  direction: z.enum(["arrival", "departure"]),
+  flightNumber: optionalText(20, true),
+  airline: optionalText(80),
+  fromAirport: optionalText(80),
+  toAirport: optionalText(80),
+  departureDate: optionalDate,
+  departureTime: optionalTime,
+  arrivalDate: optionalDate,
+  arrivalTime: optionalTime,
+  bookingCode: optionalText(20, true),
+});
+
+const flightsRouter = router({
+  list: protectedProcedure
+    .input(z.object({ tripId: z.number() }))
+    .query(async ({ input, ctx }) => {
+      await requireTrip(input.tripId, ctx.user.id);
+      return getFlightsByTrip(input.tripId);
+    }),
+
+  // Replaces the trip's flights with the ones sent, in order; blank ones are dropped.
+  save: protectedProcedure
+    .input(z.object({ tripId: z.number(), flights: z.array(flightInput).max(12) }))
+    .mutation(async ({ input, ctx }) => {
+      await requireTrip(input.tripId, ctx.user.id);
+      const filled = input.flights.filter((flight) =>
+        Object.entries(flight).some(([key, value]) => key !== "direction" && value)
+      );
+      const next = { arrival: 0, departure: 0 };
+      await replaceFlights(
+        input.tripId,
+        filled.map((flight) => ({ ...flight, position: next[flight.direction]++ }))
+      );
+      return getFlightsByTrip(input.tripId);
+    }),
+});
+
 // ─── Export Router ────────────────────────────────────────────────────────────
 
 const exportRouter = router({
@@ -439,6 +500,25 @@ const exportRouter = router({
       if (trip.description) content += `${trip.description}\n\n`;
       if (trip.startDate) content += `**Data:** ${trip.startDate} a ${trip.endDate}\n\n`;
       
+      const tripFlights = await getFlightsByTrip(input.tripId);
+      if (tripFlights.length > 0) {
+        content += `## Voos\n`;
+        for (const direction of ["arrival", "departure"] as const) {
+          for (const f of tripFlights.filter((flight) => flight.direction === direction)) {
+            const name = [f.flightNumber, f.airline && `(${f.airline})`].filter(Boolean).join(" ");
+            const route = [f.fromAirport, f.toAirport].filter(Boolean).join(" para ");
+            const leaves = [f.departureDate, f.departureTime].filter(Boolean).join(" ");
+            const lands = [f.arrivalDate, f.arrivalTime].filter(Boolean).join(" ");
+            content += `- **${direction === "arrival" ? "Chegada" : "Partida"}:** ${[name, route].filter(Boolean).join(", ")}`;
+            if (leaves) content += `, sai ${leaves}`;
+            if (lands) content += `, chega ${lands}`;
+            if (f.bookingCode) content += `, localizador ${f.bookingCode}`;
+            content += `\n`;
+          }
+        }
+        content += `\n`;
+      }
+
       const days = await getDaysByTrip(input.tripId);
       for (const day of days) {
         content += `## ${day.label || `Dia ${day.dayNumber}`}\n`;
@@ -710,6 +790,7 @@ export const appRouter = router({
   attractions: attractionsRouter,
   itinerary: itineraryRouter,
   export: exportRouter,
+  flights: flightsRouter,
   sharing: sharingRouter,
   budget: budgetRouter,
   packing: packingRouter,

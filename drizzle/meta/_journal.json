@@ -50,6 +50,13 @@
       "when": 1797274896152,
       "tag": "0006_day_city",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1797275954972,
+      "tag": "0007_flights",
+      "breakpoints": true
     }
   ]
 }

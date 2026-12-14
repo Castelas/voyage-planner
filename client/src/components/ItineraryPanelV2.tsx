@@ -14,15 +14,28 @@ import {
 } from "@/components/ui/select";
 import { pinGlyph, pinTone } from "@/components/SiciliaMap";
 import { CitiesDialog } from "@/components/CitiesDialog";
-import { BedDouble, ChevronDown, ChevronRight, MapPin, X } from "lucide-react";
+import { FlightsDialog } from "@/components/FlightsDialog";
+import {
+  ArrowRight,
+  BedDouble,
+  ChevronDown,
+  ChevronRight,
+  MapPin,
+  Plane,
+  PlaneLanding,
+  PlaneTakeoff,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatDayDate, formatDistance, formatDuration, pluralize } from "@/lib/format";
 import { cityRuns, formatDayRange } from "@shared/cities";
+import { flightDays, flightsFor, type FlightDirection } from "@shared/flights";
 
 type Day = RouterOutputs["itinerary"]["getDays"][number];
 type Attraction = RouterOutputs["attractions"]["listByTrip"][number];
 type ScheduleEntry = RouterOutputs["itinerary"]["getSchedule"][number];
+type Flight = RouterOutputs["flights"]["list"][number];
 
 export type DayStop = { entryId: number; time: string | null; attraction: Attraction };
 
@@ -57,7 +70,9 @@ export function ItineraryPanelV2({
 }: ItineraryPanelV2Props) {
   const [newStopTime, setNewStopTime] = useState<Record<number, string>>({});
   const [citiesOpen, setCitiesOpen] = useState(false);
+  const [flightsOpen, setFlightsOpen] = useState(false);
   const utils = trpc.useUtils();
+  const { data: flights = [] } = trpc.flights.list.useQuery({ tripId });
 
   const refreshSchedule = () => utils.itinerary.getSchedule.invalidate({ tripId });
 
@@ -97,6 +112,9 @@ export function ItineraryPanelV2({
   }
 
   const legs = cityRuns(days);
+  const { landing, takeoff, arrivalDayId, departureDayId } = flightDays(days, flights);
+  const arrivals = flightsFor(flights, "arrival");
+  const departures = flightsFor(flights, "departure");
 
   return (
     <>
@@ -114,11 +132,18 @@ export function ItineraryPanelV2({
             ))}
           </ol>
         )}
-        <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => setCitiesOpen(true)}>
-          <MapPin /> {legs.length > 0 ? "Cidades" : "Definir cidades"}
-        </Button>
+        <span className="ml-auto flex shrink-0 gap-2">
+          <Button variant="outline" size="sm" onClick={() => setCitiesOpen(true)}>
+            <MapPin /> {legs.length > 0 ? "Cidades" : "Definir cidades"}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setFlightsOpen(true)}>
+            <Plane /> Voos
+          </Button>
+        </span>
       </div>
       <CitiesDialog tripId={tripId} days={days} open={citiesOpen} onOpenChange={setCitiesOpen} />
+      <FlightsDialog tripId={tripId} flights={flights} open={flightsOpen} onOpenChange={setFlightsOpen} />
+      {arrivals.length > 0 && <FlightCard direction="arrival" flights={arrivals} onEdit={() => setFlightsOpen(true)} />}
       <ol className="divide-y divide-rule border-b border-rule">
         {days.map((day) => {
           const stops = stopsForDay(day.id, schedule, attractions);
@@ -147,6 +172,18 @@ export function ItineraryPanelV2({
                       <span className="inline-flex min-w-0 items-center gap-1 text-ink-2">
                         <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
                         <span className="truncate">{day.city}</span>
+                      </span>
+                    )}
+                    {day.id === arrivalDayId && (
+                      <span className="inline-flex items-center gap-1 text-ink-2">
+                        <PlaneLanding className="size-3.5 shrink-0" aria-hidden="true" />
+                        {landing?.arrivalTime ? `chega ${landing.arrivalTime}` : "chegada"}
+                      </span>
+                    )}
+                    {day.id === departureDayId && (
+                      <span className="inline-flex items-center gap-1 text-ink-2">
+                        <PlaneTakeoff className="size-3.5 shrink-0" aria-hidden="true" />
+                        {takeoff?.departureTime ? `parte ${takeoff.departureTime}` : "partida"}
                       </span>
                     )}
                     <span>{stops.length > 0 ? pluralize(stops.length, "parada", "paradas") : "Dia livre"}</span>
@@ -288,6 +325,54 @@ export function ItineraryPanelV2({
           );
         })}
       </ol>
+      {departures.length > 0 && (
+        <FlightCard direction="departure" flights={departures} onEdit={() => setFlightsOpen(true)} />
+      )}
     </>
+  );
+}
+
+// "sex, 9 abr 22:00"; the date is left out when it repeats the one before it.
+function flightMoment(date: string | null, time: string | null, sameDateAs?: string | null) {
+  return [date && date !== sameDateAs ? formatDayDate(date) : null, time].filter(Boolean).join(" ");
+}
+
+function FlightCard({ direction, flights, onEdit }: { direction: FlightDirection; flights: Flight[]; onEdit: () => void }) {
+  const Icon = direction === "arrival" ? PlaneLanding : PlaneTakeoff;
+  const title = direction === "arrival" ? "Chegada" : "Partida";
+  return (
+    <section aria-label={title} className="flex gap-3 border-b border-rule bg-paper-2 px-4 py-3">
+      <Icon className="mt-0.5 size-5 shrink-0 text-ink-2" aria-hidden="true" />
+      <div className="min-w-0 flex-1 space-y-2">
+        <p className="small-print">{title}</p>
+        {flights.map((flight) => {
+          const leaves = flightMoment(flight.departureDate, flight.departureTime);
+          const lands = flightMoment(flight.arrivalDate, flight.arrivalTime, flight.departureDate);
+          return (
+            <div key={flight.id} className="text-sm">
+              <p className="flex flex-wrap items-center gap-x-2">
+                <span className="font-semibold">{flight.flightNumber ?? "Voo"}</span>
+                {flight.airline && <span className="text-ink-3">{flight.airline}</span>}
+                {(flight.fromAirport || flight.toAirport) && (
+                  <span className="inline-flex items-center gap-1">
+                    {flight.fromAirport ?? "?"}
+                    <ArrowRight className="size-3.5" aria-label="para" />
+                    {flight.toAirport ?? "?"}
+                  </span>
+                )}
+              </p>
+              <p className="small-print flex flex-wrap gap-x-3">
+                {leaves && <span>sai {leaves}</span>}
+                {lands && <span>chega {lands}</span>}
+                {flight.bookingCode && <span>localizador {flight.bookingCode}</span>}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+      <Button variant="ghost" size="sm" onClick={onEdit} aria-label={`Editar ${title.toLowerCase()}`}>
+        Editar
+      </Button>
+    </section>
   );
 }

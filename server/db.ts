@@ -23,6 +23,9 @@ import {
   tripCollaborators,
   InsertTripCollaborator,
   tripInvites,
+  flights,
+  Flight,
+  InsertFlight,
   expenses,
   Expense,
   InsertExpense,
@@ -608,6 +611,24 @@ export async function getCollaboratorUsers(tripId: number) {
     .innerJoin(users, eq(tripCollaborators.userId, users.id))
     .where(eq(tripCollaborators.tripId, tripId))
     .orderBy(asc(tripCollaborators.id));
+}
+
+// ─── Flights ─────────────────────────────────────────────────────────────────
+
+export async function getFlightsByTrip(tripId: number): Promise<Flight[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(flights).where(eq(flights.tripId, tripId)).orderBy(asc(flights.position), asc(flights.id));
+}
+
+/** Swaps the trip's flights for these in one transaction, so a failed save keeps the old ones. */
+export async function replaceFlights(tripId: number, rows: Omit<InsertFlight, "tripId">[]): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.transaction(async (tx) => {
+    await tx.delete(flights).where(eq(flights.tripId, tripId));
+    if (rows.length > 0) await tx.insert(flights).values(rows.map((row) => ({ ...row, tripId })));
+  });
 }
 
 // ─── Trip invites ────────────────────────────────────────────────────────────
