@@ -1,6 +1,7 @@
 import {
   boolean,
   decimal,
+  double,
   int,
   mysqlEnum,
   mysqlTable,
@@ -281,6 +282,12 @@ export const flights = mysqlTable("flights", {
   arrivalDate: varchar("arrivalDate", { length: 10 }),
   arrivalTime: varchar("arrivalTime", { length: 5 }),
   bookingCode: varchar("bookingCode", { length: 20 }),
+  // The airport at the destination end: where an arrival lands, where a departure takes off.
+  airportName: varchar("airportName", { length: 160 }),
+  airportAddress: varchar("airportAddress", { length: 255 }),
+  airportLat: double("airportLat"),
+  airportLng: double("airportLng"),
+  airportPlaceId: varchar("airportPlaceId", { length: 255 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 

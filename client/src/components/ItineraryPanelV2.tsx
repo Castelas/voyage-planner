@@ -16,7 +16,6 @@ import { pinGlyph, pinTone } from "@/components/SiciliaMap";
 import { CitiesDialog } from "@/components/CitiesDialog";
 import { FlightsDialog } from "@/components/FlightsDialog";
 import {
-  ArrowRight,
   BedDouble,
   ChevronDown,
   ChevronRight,
@@ -30,7 +29,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatDayDate, formatDistance, formatDuration, pluralize } from "@/lib/format";
 import { cityRuns, formatDayRange } from "@shared/cities";
-import { flightDays, flightsFor, type FlightDirection } from "@shared/flights";
+import { flightAirport, flightDays, flightsFor, flightWhen, type FlightDirection } from "@shared/flights";
 
 type Day = RouterOutputs["itinerary"]["getDays"][number];
 type Attraction = RouterOutputs["attractions"]["listByTrip"][number];
@@ -332,9 +331,11 @@ export function ItineraryPanelV2({
   );
 }
 
-// "sex, 9 abr 22:00"; the date is left out when it repeats the one before it.
-function flightMoment(date: string | null, time: string | null, sameDateAs?: string | null) {
-  return [date && date !== sameDateAs ? formatDayDate(date) : null, time].filter(Boolean).join(" ");
+// Opens the airport in Google Maps (the app on phones), for directions.
+function mapsLink(name: string | null, address: string, placeId: string | null) {
+  const params = new URLSearchParams({ api: "1", query: [name, address].filter(Boolean).join(", ") });
+  if (placeId) params.set("query_place_id", placeId);
+  return `https://www.google.com/maps/search/?${params}`;
 }
 
 function FlightCard({ direction, flights, onEdit }: { direction: FlightDirection; flights: Flight[]; onEdit: () => void }) {
@@ -346,26 +347,33 @@ function FlightCard({ direction, flights, onEdit }: { direction: FlightDirection
       <div className="min-w-0 flex-1 space-y-2">
         <p className="small-print">{title}</p>
         {flights.map((flight) => {
-          const leaves = flightMoment(flight.departureDate, flight.departureTime);
-          const lands = flightMoment(flight.arrivalDate, flight.arrivalTime, flight.departureDate);
+          const airport = flightAirport(flight);
+          const when = flightWhen(flight);
+          const details = [
+            when.date && formatDayDate(when.date),
+            when.time,
+            [flight.airline, flight.flightNumber].filter(Boolean).join(" "),
+          ].filter(Boolean);
           return (
             <div key={flight.id} className="text-sm">
-              <p className="flex flex-wrap items-center gap-x-2">
-                <span className="font-semibold">{flight.flightNumber ?? "Voo"}</span>
-                {flight.airline && <span className="text-ink-3">{flight.airline}</span>}
-                {(flight.fromAirport || flight.toAirport) && (
-                  <span className="inline-flex items-center gap-1">
-                    {flight.fromAirport ?? "?"}
-                    <ArrowRight className="size-3.5" aria-label="para" />
-                    {flight.toAirport ?? "?"}
-                  </span>
-                )}
-              </p>
-              <p className="small-print flex flex-wrap gap-x-3">
-                {leaves && <span>sai {leaves}</span>}
-                {lands && <span>chega {lands}</span>}
-                {flight.bookingCode && <span>localizador {flight.bookingCode}</span>}
-              </p>
+              <p className="font-semibold">{airport ?? "Aeroporto a definir"}</p>
+              {flight.airportAddress && (
+                <a
+                  href={mapsLink(airport, flight.airportAddress, flight.airportPlaceId)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="small-print block underline-offset-2 hover:underline"
+                >
+                  {flight.airportAddress}
+                </a>
+              )}
+              {details.length > 0 && (
+                <p className="small-print flex flex-wrap gap-x-3">
+                  {details.map((detail) => (
+                    <span key={detail}>{detail}</span>
+                  ))}
+                </p>
+              )}
             </div>
           );
         })}

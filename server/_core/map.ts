@@ -180,6 +180,42 @@ export async function searchPlaces(query: string): Promise<PlaceSearchResult[]> 
   }));
 }
 
+/** Only for keys of the project's own (Places API (New)); the legacy Forge proxy is not used for this. */
+export function airportSearchAvailable() {
+  return Boolean(ENV.googleMapsApiKey);
+}
+
+/** Airports for a city or airport name typed in Portuguese ("Sevilha", "Guarulhos"). */
+export async function searchAirports(query: string): Promise<PlaceSearchResult[]> {
+  const data = await googlePost<{
+    places?: Array<{
+      id: string;
+      displayName?: { text: string };
+      formattedAddress?: string;
+      location?: { latitude: number; longitude: number };
+    }>;
+  }>(
+    "https://places.googleapis.com/v1/places:searchText",
+    "places.id,places.displayName,places.formattedAddress,places.location",
+    {
+      textQuery: `aeroporto ${query}`,
+      includedType: "airport",
+      strictTypeFiltering: true,
+      languageCode: "pt-BR",
+      pageSize: 5,
+    }
+  );
+  return (data.places ?? [])
+    .filter((p) => p.location)
+    .map((p) => ({
+      placeId: p.id,
+      name: p.displayName?.text ?? "",
+      address: p.formattedAddress ?? "",
+      lat: p.location!.latitude,
+      lng: p.location!.longitude,
+    }));
+}
+
 export async function computeRoute(points: LatLng[]): Promise<RouteResult | null> {
   if (points.length < 2) return null;
 

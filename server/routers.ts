@@ -57,9 +57,10 @@ import {
   deletePackingItem,
   setAllPackingItemsPacked,
 } from "./db";
-import { computeRoute, mapsConfigured, searchPlaces } from "./_core/map";
+import { airportSearchAvailable, computeRoute, mapsConfigured, searchAirports, searchPlaces } from "./_core/map";
 import { publicUser, registerAccount, signIn } from "./accounts";
 import type { Trip } from "../drizzle/schema";
+import { flightAirport, flightsFor, flightWhen } from "@shared/flights";
 
 // ─── Access ──────────────────────────────────────────────────────────────────
 // The owner and the people they add (editors) can change everything in a trip;
@@ -460,9 +461,27 @@ const flightInput = z.object({
   arrivalDate: optionalDate,
   arrivalTime: optionalTime,
   bookingCode: optionalText(20, true),
+  airportName: optionalText(160),
+  airportAddress: optionalText(255),
+  airportLat: z.number().min(-90).max(90).nullable().optional(),
+  airportLng: z.number().min(-180).max(180).nullable().optional(),
+  airportPlaceId: z.string().max(255).nullable().optional(),
 });
 
 const flightsRouter = router({
+  // Airports for what the person typed; `available` is false until a Google key is set.
+  searchAirports: protectedProcedure
+    .input(z.object({ query: z.string().trim().min(2).max(80) }))
+    .query(async ({ input }) => {
+      if (!airportSearchAvailable()) return { available: false, airports: [] };
+      try {
+        return { available: true, airports: await searchAirports(input.query) };
+      } catch (err) {
+        console.error("searchAirports error:", err);
+        return { available: true, airports: [] };
+      }
+    }),
+
   list: protectedProcedure
     .input(z.object({ tripId: z.number() }))
     .query(async ({ input, ctx }) => {
@@ -504,16 +523,16 @@ const exportRouter = router({
       if (tripFlights.length > 0) {
         content += `## Voos\n`;
         for (const direction of ["arrival", "departure"] as const) {
-          for (const f of tripFlights.filter((flight) => flight.direction === direction)) {
-            const name = [f.flightNumber, f.airline && `(${f.airline})`].filter(Boolean).join(" ");
-            const route = [f.fromAirport, f.toAirport].filter(Boolean).join(" para ");
-            const leaves = [f.departureDate, f.departureTime].filter(Boolean).join(" ");
-            const lands = [f.arrivalDate, f.arrivalTime].filter(Boolean).join(" ");
-            content += `- **${direction === "arrival" ? "Chegada" : "Partida"}:** ${[name, route].filter(Boolean).join(", ")}`;
-            if (leaves) content += `, sai ${leaves}`;
-            if (lands) content += `, chega ${lands}`;
-            if (f.bookingCode) content += `, localizador ${f.bookingCode}`;
-            content += `\n`;
+          for (const f of flightsFor(tripFlights, direction)) {
+            const when = flightWhen(f);
+            const parts = [
+              flightAirport(f),
+              f.airportAddress,
+              [when.date, when.time].filter(Boolean).join(" "),
+              [f.airline, f.flightNumber].filter(Boolean).join(" "),
+              f.bookingCode && `localizador ${f.bookingCode}`,
+            ].filter(Boolean);
+            content += `- **${direction === "arrival" ? "Chegada" : "Partida"}:** ${parts.join(", ")}\n`;
           }
         }
         content += `\n`;

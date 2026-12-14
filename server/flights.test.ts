@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { appRouter } from "./routers";
 import { getUserByEmail } from "./db";
+import { ENV } from "./_core/env";
 import type { TrpcContext } from "./_core/context";
 import { flightDays } from "@shared/flights";
 
@@ -15,45 +16,45 @@ async function account(name: string) {
   return { email, caller: appRouter.createCaller({ user: user!, req, res: {} as TrpcContext["res"] }) };
 }
 
-const toSevilla = {
+const sevilla = {
   direction: "arrival" as const,
-  flightNumber: " tp  1023 ",
-  airline: "TAP",
-  fromAirport: "GRU",
-  toAirport: "LIS",
-  departureDate: "2027-04-09",
-  departureTime: "22:00",
-  arrivalDate: "2027-04-10",
-  arrivalTime: "11:40",
-  bookingCode: "abc123",
+  airportName: "Aeroporto de Sevilha",
+  airportAddress: "Autopista A-4, km 532, Sevilha, Espanha",
+  airportLat: 37.418,
+  airportLng: -5.8931,
+  airportPlaceId: "place-svq",
 };
 
 describe("flights", () => {
-  it("saves arrival and departure flights in order, tidied, and drops blank ones", async () => {
+  it("saves an airport per side, details only when given, and drops blank ones", async () => {
     const owner = await account("Bea");
     const trip = await owner.caller.trips.create({ name: "Espanha", startDate: "2027-04-10", numDays: 6 });
     const saved = await owner.caller.flights.save({
       tripId: trip!.id,
       flights: [
-        toSevilla,
-        { direction: "arrival", flightNumber: "TP1102", fromAirport: "LIS", toAirport: "SVQ", arrivalDate: "2027-04-10", arrivalTime: "14:20" },
-        { direction: "departure", flightNumber: "", airline: "  ", fromAirport: "" },
-        { direction: "departure", flightNumber: "IB3456", fromAirport: "GRX", toAirport: "MAD", departureDate: "2027-04-15", departureTime: "18:05" },
+        { ...sevilla, arrivalDate: "2027-04-10", arrivalTime: "14:20", airline: " TAP ", flightNumber: "tp 1102" },
+        { direction: "departure", airportName: "Granada", arrivalDate: "", departureTime: "" },
+        { direction: "departure", airportName: "", airline: "  " },
       ],
     });
 
-    expect(saved.map((f) => [f.direction, f.position, f.flightNumber])).toEqual([
-      ["arrival", 0, "TP 1023"],
-      ["departure", 0, "IB3456"],
-      ["arrival", 1, "TP1102"],
-    ]);
-    expect(saved[0]).toMatchObject({ bookingCode: "ABC123", airline: "TAP", departureTime: "22:00" });
-    expect(saved[2]).toMatchObject({ airline: null, departureDate: null });
+    expect(saved).toHaveLength(2);
+    expect(saved.find((f) => f.direction === "arrival")).toMatchObject({
+      airportName: "Aeroporto de Sevilha",
+      airportLat: 37.418,
+      arrivalTime: "14:20",
+      airline: "TAP",
+      flightNumber: "TP 1102",
+    });
+    expect(saved.find((f) => f.direction === "departure")).toMatchObject({
+      airportName: "Granada",
+      airportAddress: null,
+      departureDate: null,
+      departureTime: null,
+    });
 
-    // Saving again replaces the list.
-    const replaced = await owner.caller.flights.save({ tripId: trip!.id, flights: [toSevilla] });
+    const replaced = await owner.caller.flights.save({ tripId: trip!.id, flights: [sevilla] });
     expect(replaced).toHaveLength(1);
-    expect(await owner.caller.flights.list({ tripId: trip!.id })).toHaveLength(1);
   });
 
   it("refuses bad dates and times, and keeps outsiders out", async () => {
@@ -62,13 +63,13 @@ describe("flights", () => {
     const trip = await owner.caller.trips.create({ name: "Portugal" });
     const bad = { code: "BAD_REQUEST" };
     await expect(
-      owner.caller.flights.save({ tripId: trip!.id, flights: [{ ...toSevilla, departureDate: "09/04/2027" }] })
+      owner.caller.flights.save({ tripId: trip!.id, flights: [{ ...sevilla, arrivalDate: "10/04/2027" }] })
     ).rejects.toMatchObject(bad);
     await expect(
-      owner.caller.flights.save({ tripId: trip!.id, flights: [{ ...toSevilla, arrivalTime: "25:00" }] })
+      owner.caller.flights.save({ tripId: trip!.id, flights: [{ ...sevilla, arrivalTime: "25:00" }] })
     ).rejects.toMatchObject(bad);
     await expect(outsider.caller.flights.list({ tripId: trip!.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(outsider.caller.flights.save({ tripId: trip!.id, flights: [toSevilla] })).rejects.toMatchObject({
+    await expect(outsider.caller.flights.save({ tripId: trip!.id, flights: [sevilla] })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
   });
@@ -79,28 +80,84 @@ describe("flights", () => {
       { id: 2, date: "2027-04-11" },
       { id: 3, date: "2027-04-12" },
     ];
-    const flight = (direction: "arrival" | "departure", position: number, dates: Partial<typeof toSevilla>) => ({
+    const flight = (direction: "arrival" | "departure", times: Record<string, string> = {}) => ({
       direction,
-      position,
+      position: 0,
       departureDate: null,
       departureTime: null,
       arrivalDate: null,
       arrivalTime: null,
-      ...dates,
+      ...times,
     });
-    const legs = [
-      flight("arrival", 1, { arrivalDate: "2027-04-10", arrivalTime: "14:20" }),
-      flight("arrival", 0, { departureDate: "2027-04-09", arrivalDate: "2027-04-10" }),
-      flight("departure", 0, { departureDate: "2027-04-12", departureTime: "18:05" }),
-    ];
-    const placed = flightDays(days, legs);
-    expect(placed).toMatchObject({ arrivalDayId: 1, departureDayId: 3 });
-    expect(placed.landing?.arrivalTime).toBe("14:20");
 
-    // A landing the evening before day 1 marks no day on a dated trip.
-    expect(flightDays(days, [flight("arrival", 0, { arrivalDate: "2027-04-09" })]).arrivalDayId).toBeUndefined();
-    // Undated trips use the first and the last day.
+    // No date: the first and the last day.
+    expect(flightDays(days, [flight("arrival"), flight("departure")])).toMatchObject({ arrivalDayId: 1, departureDayId: 3 });
+    // A date: that day, or none when it falls outside the trip.
+    const dated = flightDays(days, [
+      flight("arrival", { arrivalDate: "2027-04-11", arrivalTime: "14:20" }),
+      flight("departure", { departureDate: "2027-04-14" }),
+    ]);
+    expect(dated).toMatchObject({ arrivalDayId: 2, departureDayId: undefined });
+    expect(dated.landing?.arrivalTime).toBe("14:20");
+    // Undated trips use the first and the last day whatever the flight date.
     const undated = days.map((d) => ({ ...d, date: null }));
-    expect(flightDays(undated, legs)).toMatchObject({ arrivalDayId: 1, departureDayId: 3 });
+    expect(flightDays(undated, [flight("arrival", { arrivalDate: "2027-04-11" })]).arrivalDayId).toBe(1);
+  });
+});
+
+describe("airport search", () => {
+  afterEach(() => {
+    ENV.googleMapsApiKey = "";
+    vi.restoreAllMocks();
+  });
+
+  it("says it is unavailable without a Google key", async () => {
+    const { caller } = await account("Ana");
+    ENV.googleMapsApiKey = "";
+    expect(await caller.flights.searchAirports({ query: "Sevilha" })).toEqual({ available: false, airports: [] });
+  });
+
+  it("asks Places for airports only, in Portuguese, and keeps name, address and position", async () => {
+    const { caller } = await account("Teo");
+    ENV.googleMapsApiKey = "test-key";
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          places: [
+            {
+              id: "place-svq",
+              displayName: { text: "Aeroporto de Sevilha" },
+              formattedAddress: "Autopista A-4, km 532, Sevilha, Espanha",
+              location: { latitude: 37.418, longitude: -5.8931 },
+            },
+            { id: "no-location", displayName: { text: "Sem posição" } },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+
+    const result = await caller.flights.searchAirports({ query: " Sevilha " });
+    expect(result).toEqual({
+      available: true,
+      airports: [
+        {
+          placeId: "place-svq",
+          name: "Aeroporto de Sevilha",
+          address: "Autopista A-4, km 532, Sevilha, Espanha",
+          lat: 37.418,
+          lng: -5.8931,
+        },
+      ],
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://places.googleapis.com/v1/places:searchText");
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      textQuery: "aeroporto Sevilha",
+      includedType: "airport",
+      strictTypeFiltering: true,
+      languageCode: "pt-BR",
+    });
+    expect((init.headers as Record<string, string>)["X-Goog-Api-Key"]).toBe("test-key");
   });
 });

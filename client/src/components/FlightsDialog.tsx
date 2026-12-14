@@ -1,40 +1,41 @@
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Plus, Trash2 } from "lucide-react";
+import { PlaneLanding, PlaneTakeoff, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { flightsFor, type FlightDirection } from "@shared/flights";
+import { flightAirport, flightsFor, flightWhen, type FlightDirection } from "@shared/flights";
 
 type Flight = RouterOutputs["flights"]["list"][number];
+type AirportResult = RouterOutputs["flights"]["searchAirports"]["airports"][number];
+type Airport = { name: string; address: string | null; lat: number | null; lng: number | null; placeId: string | null };
+type Side = { airport: Airport | null; date: string; time: string; airline: string; flightNumber: string };
 
-const FIELDS = [
-  "flightNumber",
-  "airline",
-  "fromAirport",
-  "toAirport",
-  "departureDate",
-  "departureTime",
-  "arrivalDate",
-  "arrivalTime",
-  "bookingCode",
+const SIDES = [
+  { direction: "arrival", title: "Chegada", Icon: PlaneLanding },
+  { direction: "departure", title: "Partida", Icon: PlaneTakeoff },
 ] as const;
-type Field = (typeof FIELDS)[number];
-type Draft = { key: number; direction: FlightDirection } & Record<Field, string>;
 
-let nextKey = 0;
-function draft(direction: FlightDirection, values: Partial<Record<Field, string | null>> = {}): Draft {
-  const fields = Object.fromEntries(FIELDS.map((field) => [field, values[field] ?? ""])) as Record<Field, string>;
-  return { key: nextKey++, direction, ...fields };
+// The flight that matters on each side: the one that lands at the destination, the one that leaves it.
+function sideFrom(flights: Flight[], direction: FlightDirection): Side {
+  const list = flightsFor(flights, direction);
+  const flight = direction === "arrival" ? list[list.length - 1] : list[0];
+  if (!flight) return { airport: null, date: "", time: "", airline: "", flightNumber: "" };
+  const name = flightAirport(flight);
+  const when = flightWhen(flight);
+  return {
+    airport: name
+      ? { name, address: flight.airportAddress, lat: flight.airportLat, lng: flight.airportLng, placeId: flight.airportPlaceId }
+      : null,
+    date: when.date ?? "",
+    time: when.time ?? "",
+    airline: flight.airline ?? "",
+    flightNumber: flight.flightNumber ?? "",
+  };
 }
-
-const SECTIONS: { direction: FlightDirection; one: string; many: string }[] = [
-  { direction: "arrival", one: "Voo de chegada", many: "Voos de chegada" },
-  { direction: "departure", one: "Voo de partida", many: "Voos de partida" },
-];
 
 interface FlightsDialogProps {
   tripId: number;
@@ -46,10 +47,10 @@ interface FlightsDialogProps {
 export function FlightsDialog({ tripId, flights, open, onOpenChange }: FlightsDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader className="text-left">
           <DialogTitle>Voos</DialogTitle>
-          <DialogDescription>Horários no fuso de cada aeroporto.</DialogDescription>
+          <DialogDescription className="sr-only">Aeroporto de chegada e de partida</DialogDescription>
         </DialogHeader>
         {/* Mounted only while open, so every opening starts from the saved flights. */}
         <FlightsForm tripId={tripId} flights={flights} onDone={() => onOpenChange(false)} />
@@ -60,13 +61,10 @@ export function FlightsDialog({ tripId, flights, open, onOpenChange }: FlightsDi
 
 function FlightsForm({ tripId, flights, onDone }: { tripId: number; flights: Flight[]; onDone: () => void }) {
   const utils = trpc.useUtils();
-  // Each direction opens with its saved flights, or one empty form to fill in.
-  const [drafts, setDrafts] = useState<Draft[]>(() =>
-    SECTIONS.flatMap(({ direction }) => {
-      const saved = flightsFor(flights, direction);
-      return saved.length > 0 ? saved.map((flight) => draft(direction, flight)) : [draft(direction)];
-    })
-  );
+  const [sides, setSides] = useState(() => ({
+    arrival: sideFrom(flights, "arrival"),
+    departure: sideFrom(flights, "departure"),
+  }));
 
   const save = trpc.flights.save.useMutation({
     onSuccess: (saved) => {
@@ -76,59 +74,46 @@ function FlightsForm({ tripId, flights, onDone }: { tripId: number; flights: Fli
     onError: () => toast.error("Não foi possível salvar os voos"),
   });
 
-  const update = (key: number, field: Field, value: string) =>
-    setDrafts((current) =>
-      current.map((d) => {
-        if (d.key !== key) return d;
-        const next = { ...d, [field]: value };
-        // Most flights land the day they leave; the arrival date follows until it is set.
-        if (field === "departureDate" && (!d.arrivalDate || d.arrivalDate === d.departureDate)) next.arrivalDate = value;
-        return next;
-      })
-    );
-
-  // A connection starts where the previous flight landed.
-  const addFlight = (direction: FlightDirection) =>
-    setDrafts((current) => {
-      const previous = current.filter((d) => d.direction === direction).at(-1);
-      return [
-        ...current,
-        draft(direction, previous && {
-          fromAirport: previous.toAirport,
-          departureDate: previous.arrivalDate || previous.departureDate,
-          arrivalDate: previous.arrivalDate || previous.departureDate,
-        }),
-      ];
+  const submit = () =>
+    save.mutate({
+      tripId,
+      flights: SIDES.map(({ direction }) => {
+        const side = sides[direction];
+        const when =
+          direction === "arrival"
+            ? { arrivalDate: side.date, arrivalTime: side.time }
+            : { departureDate: side.date, departureTime: side.time };
+        return {
+          direction,
+          airportName: side.airport?.name ?? "",
+          airportAddress: side.airport?.address ?? "",
+          airportLat: side.airport?.lat ?? null,
+          airportLng: side.airport?.lng ?? null,
+          airportPlaceId: side.airport?.placeId ?? null,
+          airline: side.airline,
+          flightNumber: side.flightNumber,
+          ...when,
+        };
+      }),
     });
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate({ tripId, flights: drafts.map(({ key: _key, ...flight }) => flight) });
+        submit();
       }}
       className="space-y-6"
     >
-      {SECTIONS.map(({ direction, one, many }) => {
-        const list = drafts.filter((d) => d.direction === direction);
-        return (
-          <section key={direction} className="space-y-3">
-            <h3 className="text-lg">{list.length > 1 ? many : one}</h3>
-            {list.map((d, i) => (
-              <FlightFields
-                key={d.key}
-                flight={d}
-                label={`${one}${list.length > 1 ? ` ${i + 1}` : ""}`}
-                onChange={(field, value) => update(d.key, field, value)}
-                onRemove={() => setDrafts((current) => current.filter((x) => x.key !== d.key))}
-              />
-            ))}
-            <Button variant="ghost" size="sm" onClick={() => addFlight(direction)}>
-              <Plus /> {list.length > 0 ? "Conexão" : one}
-            </Button>
-          </section>
-        );
-      })}
+      {SIDES.map(({ direction, title, Icon }) => (
+        <FlightSide
+          key={direction}
+          title={title}
+          Icon={Icon}
+          side={sides[direction]}
+          onChange={(patch) => setSides((current) => ({ ...current, [direction]: { ...current[direction], ...patch } }))}
+        />
+      ))}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={onDone}>
           Cancelar
@@ -141,61 +126,151 @@ function FlightsForm({ tripId, flights, onDone }: { tripId: number; flights: Fli
   );
 }
 
-function FlightFields({
-  flight,
-  label,
+function FlightSide({
+  title,
+  Icon,
+  side,
   onChange,
-  onRemove,
 }: {
-  flight: Draft;
-  label: string;
-  onChange: (field: Field, value: string) => void;
-  onRemove: () => void;
+  title: string;
+  Icon: typeof PlaneLanding;
+  side: Side;
+  onChange: (patch: Partial<Side>) => void;
 }) {
-  const id = (field: Field) => `flight-${flight.key}-${field}`;
-  const text = (field: Field, name: string, props: React.ComponentProps<typeof Input> = {}) => (
-    <div className="space-y-1">
-      <Label htmlFor={id(field)}>{name}</Label>
-      <Input id={id(field)} value={flight[field]} onChange={(e) => onChange(field, e.target.value)} {...props} />
-    </div>
-  );
-  const moment = (dateField: Field, timeField: Field, name: string, timeLabel: string) => (
-    <div className="col-span-2 space-y-1">
-      <Label htmlFor={id(dateField)}>{name}</Label>
-      <div className="flex gap-2">
-        <Input
-          id={id(dateField)}
-          type="date"
-          value={flight[dateField]}
-          onChange={(e) => onChange(dateField, e.target.value)}
-          className="min-w-0 flex-1"
-        />
-        <Input
-          type="time"
-          aria-label={timeLabel}
-          value={flight[timeField]}
-          onChange={(e) => onChange(timeField, e.target.value)}
-          className="w-[7.5rem]"
-        />
-      </div>
-    </div>
-  );
+  const id = useId();
+  const [showDetails, setShowDetails] = useState(Boolean(side.date || side.time || side.airline || side.flightNumber));
 
   return (
-    <fieldset className="grid grid-cols-2 gap-x-3 gap-y-3 border-t border-rule pt-3">
-      <legend className="sr-only">{label}</legend>
-      {text("flightNumber", "Voo", { maxLength: 20, autoComplete: "off", className: "uppercase" })}
-      {text("airline", "Companhia", { maxLength: 80 })}
-      {text("fromAirport", "De", { maxLength: 80 })}
-      {text("toAirport", "Para", { maxLength: 80 })}
-      {moment("departureDate", "departureTime", "Sai", "Hora da saída")}
-      {moment("arrivalDate", "arrivalTime", "Chega", "Hora da chegada")}
-      {text("bookingCode", "Localizador", { maxLength: 20, autoComplete: "off", className: "uppercase" })}
-      <div className="flex items-end justify-end">
-        <Button variant="ghost" size="sm" onClick={onRemove} aria-label={`Remover ${label.toLowerCase()}`}>
-          <Trash2 /> Remover
+    <section aria-labelledby={`${id}-title`} className="space-y-3">
+      <h3 id={`${id}-title`} className="text-lg">
+        {title}
+      </h3>
+      {side.airport ? (
+        <div className="flex items-start gap-3 border border-rule bg-paper px-3 py-2.5">
+          <Icon className="mt-0.5 size-5 shrink-0 text-ink-2" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">{side.airport.name}</span>
+            {side.airport.address && <span className="small-print block">{side.airport.address}</span>}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => onChange({ airport: null })}>
+            Trocar
+          </Button>
+        </div>
+      ) : (
+        <AirportSearch id={`${id}-airport`} onPick={(airport) => onChange({ airport })} />
+      )}
+
+      {showDetails ? (
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-date`}>Dia</Label>
+            <Input id={`${id}-date`} type="date" value={side.date} onChange={(e) => onChange({ date: e.target.value })} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-time`}>Hora</Label>
+            <Input id={`${id}-time`} type="time" value={side.time} onChange={(e) => onChange({ time: e.target.value })} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-airline`}>Companhia</Label>
+            <Input
+              id={`${id}-airline`}
+              maxLength={80}
+              value={side.airline}
+              onChange={(e) => onChange({ airline: e.target.value })}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-number`}>Nº do voo</Label>
+            <Input
+              id={`${id}-number`}
+              maxLength={20}
+              autoComplete="off"
+              value={side.flightNumber}
+              onChange={(e) => onChange({ flightNumber: e.target.value })}
+              className="uppercase"
+            />
+          </div>
+        </div>
+      ) : (
+        <Button variant="link" size="sm" className="px-0" onClick={() => setShowDetails(true)}>
+          <Plus /> Adicionar detalhes
         </Button>
-      </div>
-    </fieldset>
+      )}
+    </section>
+  );
+}
+
+function useDebounced<T>(value: T, ms: number) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return debounced;
+}
+
+function AirportSearch({ id, onPick }: { id: string; onPick: (airport: Airport) => void }) {
+  const [text, setText] = useState("");
+  const typed = text.trim();
+  const query = useDebounced(typed, 350);
+  const search = trpc.flights.searchAirports.useQuery(
+    { query },
+    { enabled: query.length >= 2, staleTime: 5 * 60_000, placeholderData: (previous) => previous }
+  );
+  const airports = typed.length >= 2 ? search.data?.airports ?? [] : [];
+  // Enter takes the first airport only once the list answers what is typed now, not an older search.
+  const settled = query === typed && !search.isPlaceholderData && !search.isFetching;
+
+  const pick = (airport: AirportResult) =>
+    onPick({ name: airport.name, address: airport.address || null, lat: airport.lat, lng: airport.lng, placeId: airport.placeId });
+  // Without a matching airport, the typed name is kept as it is.
+  const pickTyped = () => typed && onPick({ name: typed, address: null, lat: null, lng: null, placeId: null });
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>Cidade ou aeroporto</Label>
+      <Input
+        id={id}
+        value={text}
+        autoComplete="off"
+        maxLength={80}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          if (settled && airports[0]) pick(airports[0]);
+          else pickTyped();
+        }}
+      />
+      {typed.length >= 2 && (
+        <ul aria-label="Aeroportos" className="divide-y divide-rule border border-rule bg-paper">
+          {airports.map((airport) => (
+            <li key={airport.placeId}>
+              <button
+                type="button"
+                onClick={() => pick(airport)}
+                className="block w-full px-3 py-2 text-left transition-colors duration-(--dur-micro) hover:bg-paper-3"
+              >
+                <span className="block text-sm font-semibold">{airport.name}</span>
+                <span className="small-print block">{airport.address}</span>
+              </button>
+            </li>
+          ))}
+          {search.isFetching && airports.length === 0 && <li className="small-print px-3 py-2">Buscando aeroportos…</li>}
+          <li>
+            <button
+              type="button"
+              onClick={pickTyped}
+              className="block w-full px-3 py-2 text-left text-sm text-ink-2 transition-colors duration-(--dur-micro) hover:bg-paper-3"
+            >
+              Usar “{typed}”
+            </button>
+          </li>
+        </ul>
+      )}
+      {search.data?.available === false && (
+        <p className="small-print">As sugestões de aeroporto aparecem quando a chave do Google Maps estiver no site.</p>
+      )}
+    </div>
   );
 }
