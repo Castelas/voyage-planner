@@ -22,6 +22,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Eye,
+  EyeOff,
+  Layers,
   List,
   Loader2,
   LogIn,
@@ -36,6 +39,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatDateRange, formatDistance, pluralize, todayIso, tripCountdown } from "@/lib/format";
 import { cityMap } from "@shared/cities";
+import { attractionLayer, readHiddenLayers, storeHiddenLayers, type MapLayer } from "@/lib/mapLayers";
 
 type Attraction = RouterOutputs["attractions"]["listByTrip"][number];
 type Trip = NonNullable<RouterOutputs["trips"]["get"]>;
@@ -412,6 +416,27 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
   const { data: directions } = trpc.itinerary.getDirections.useQuery({ waypoints }, { enabled: waypoints.length > 1 });
   const route = waypoints.length > 1 ? directions : null;
 
+  const [hiddenLayers, setHiddenLayers] = useState<Set<MapLayer>>(readHiddenLayers);
+  const toggleLayer = useCallback((layer: MapLayer) => {
+    setHiddenLayers((current) => {
+      const next = new Set(current);
+      if (next.has(layer)) next.delete(layer);
+      else next.add(layer);
+      storeHiddenLayers(next);
+      return next;
+    });
+  }, []);
+  // A hidden kind of place leaves the map, except what is in focus: the selected place, and the
+  // open day's stops and hotel.
+  const selectedHotelId = activeDay?.accommodationId;
+  const mapAttractions = useMemo(() => {
+    if (hiddenLayers.size === 0) return attractions;
+    const inFocus = new Set(selectedDayAttractions.map((a) => a.id));
+    if (selectedAttractionId) inFocus.add(selectedAttractionId);
+    if (selectedHotelId) inFocus.add(selectedHotelId);
+    return attractions.filter((a) => inFocus.has(a.id) || !hiddenLayers.has(attractionLayer(a)));
+  }, [attractions, hiddenLayers, selectedDayAttractions, selectedAttractionId, selectedHotelId]);
+
   const handleMarkerClick = useCallback((attraction: Attraction) => {
     setSelectedAttractionId(attraction.id);
     requestAnimationFrame(() =>
@@ -528,13 +553,13 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
           {showMap && (
             <SiciliaMap
               className="h-full"
-              attractions={attractions}
+              attractions={mapAttractions}
               selectedAttractionId={selectedAttractionId}
               selectedDayAttractions={selectedDayAttractions}
               selectedDayAccommodationId={activeDay?.accommodationId}
-              directionsPolyline={route?.polyline}
-              cityMarkers={cities.markers}
-              cityPath={cities.path}
+              directionsPolyline={hiddenLayers.has("route") ? null : route?.polyline}
+              cityMarkers={hiddenLayers.has("cities") ? undefined : cities.markers}
+              cityPath={hiddenLayers.has("legs") ? undefined : cities.path}
               onAttractionClick={handleMarkerClick}
             />
           )}
@@ -561,7 +586,13 @@ function TripWorkspace({ tripId, onExit, onLogout }: { tripId: number; onExit: (
             </div>
           )}
 
-          <MapLegend showRoute={!!route} showCities={cities.markers.length > 0} showLegs={cities.path.length > 1} />
+          <MapLegend
+            showRoute={!!route}
+            showCities={cities.markers.length > 0}
+            showLegs={cities.path.length > 1}
+            hidden={hiddenLayers}
+            onToggle={toggleLayer}
+          />
         </main>
       </div>
 
@@ -760,44 +791,82 @@ function AttractionsView({
   );
 }
 
-function MapLegend({ showRoute, showCities, showLegs }: { showRoute: boolean; showCities: boolean; showLegs: boolean }) {
-  const items = [
-    { label: "Ideia", tone: "pin--idea", glyph: "★" },
-    { label: "Confirmada", tone: "pin--confirmed", glyph: "✓" },
-    { label: "Hotel", tone: "pin--lodging", glyph: "H" },
+const placePin = (tone: string, glyph: string) => (
+  <span className={cn("pin pin--sm", tone)}>
+    <span>{glyph}</span>
+  </span>
+);
+
+// Each row shows or hides its kind of marker; on phones the legend opens from a small button.
+function MapLegend({
+  showRoute,
+  showCities,
+  showLegs,
+  hidden,
+  onToggle,
+}: {
+  showRoute: boolean;
+  showCities: boolean;
+  showLegs: boolean;
+  hidden: Set<MapLayer>;
+  onToggle: (layer: MapLayer) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const items: { layer: MapLayer; label: string; symbol: React.ReactNode }[] = [
+    { layer: "idea", label: "Ideia", symbol: placePin("pin--idea", "★") },
+    { layer: "confirmed", label: "Confirmada", symbol: placePin("pin--confirmed", "✓") },
+    { layer: "lodging", label: "Hotel", symbol: placePin("pin--lodging", "H") },
   ];
+  if (showCities) {
+    items.push({ layer: "cities", label: "Dia de chegada na cidade", symbol: <span className="city-pin city-pin--sm">1</span> });
+  }
+  if (showLegs) {
+    items.push({ layer: "legs", label: "Deslocamento", symbol: <span className="w-[18px] border-t-2 border-dashed border-signal" /> });
+  }
+  if (showRoute) {
+    items.push({ layer: "route", label: "Rota do dia", symbol: <span className="h-1 w-[18px] bg-signal" /> });
+  }
+
   return (
-    <div className="absolute bottom-4 left-3 z-10 hidden border border-rule bg-paper-2 px-3 py-2.5 text-xs md:block">
-      <ul className="space-y-2">
-        {items.map((item) => (
-          <li key={item.label} className="flex items-center gap-2">
-            <span className={cn("pin pin--sm", item.tone)} aria-hidden="true">
-              <span>{item.glyph}</span>
-            </span>
-            {item.label}
-          </li>
-        ))}
-        {showCities && (
-          <li className="flex items-center gap-2">
-            <span className="city-pin city-pin--sm" aria-hidden="true">
-              1
-            </span>
-            Dia de chegada na cidade
-          </li>
-        )}
-        {showLegs && (
-          <li className="flex items-center gap-2">
-            <span className="w-[18px] border-t-2 border-dashed border-signal" aria-hidden="true" />
-            Deslocamento
-          </li>
-        )}
-        {showRoute && (
-          <li className="flex items-center gap-2">
-            <span className="h-1 w-[18px] bg-signal" aria-hidden="true" />
-            Rota do dia
-          </li>
-        )}
+    <div className="absolute bottom-24 left-3 z-10 flex flex-col items-start gap-2 md:bottom-4">
+      <ul
+        aria-label="Mostrar no mapa"
+        className={cn("border border-rule bg-paper-2 p-1 text-xs", open ? "block" : "hidden md:block")}
+      >
+        {items.map(({ layer, label, symbol }) => {
+          const visible = !hidden.has(layer);
+          return (
+            <li key={layer}>
+              <button
+                type="button"
+                aria-pressed={visible}
+                onClick={() => onToggle(layer)}
+                className="flex min-h-10 w-full items-center gap-2 px-2 text-left transition-colors duration-(--dur-micro) hover:bg-paper-3 md:min-h-8"
+              >
+                <span className={cn("grid w-[18px] shrink-0 place-items-center", !visible && "opacity-40")} aria-hidden="true">
+                  {symbol}
+                </span>
+                <span className={cn("flex-1", !visible && "text-ink-3 line-through")}>{label}</span>
+                {visible ? (
+                  <Eye className="size-3.5 shrink-0 text-ink-3" aria-hidden="true" />
+                ) : (
+                  <EyeOff className="size-3.5 shrink-0 text-ink-3" aria-hidden="true" />
+                )}
+              </button>
+            </li>
+          );
+        })}
       </ul>
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label="Legenda do mapa"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="rounded-none border-ink bg-paper-2 md:hidden"
+      >
+        <Layers />
+      </Button>
     </div>
   );
 }
